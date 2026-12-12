@@ -1,0 +1,47 @@
+# generated FFmpeg libs
+androidApp/src/main/jniLibs/
+local.properties
+
+# Gradle / Android build outputs
+.gradle/
+**/build/
+**/.cxx/
+.externalNativeBuild/
+.kotlin/
+captures/
+build-artifacts/
+
+# Packaged artifacts
+*.apk
+*.aab
+*.hprof
+
+# IDE / workspace scratch
+.idea/
+.keep-not-used
+.DS_Store
+
+# >>> pico-cli managed: do not edit >>>
+/.agents/skills/pico-spatial-app-designer/
+/.agents/skills/porting-android-app/
+/.agents/skills/scene-inspector/
+/.agents/skills/spatial-accessibility/
+/.agents/skills/spatial-app-dev-workflow/
+/.agents/skills/spatial-app-onboarding/
+/.agents/skills/spatial-app-performance-analysis/
+/.agents/skills/spatial-app-performance-workflow/
+/.agents/skills/spatial-bundle-scene-reader/
+/.agents/skills/spatial-design-to-app/
+/.agents/skills/spatial-editor/
+/.agents/skills/spatial-quality-review/
+/.agents/skills/spatial-sdk-guideline/
+/.agents/skills/spatial-sdk-scene-builder/
+/.agents/skills/spatial-sdk-update/
+/.agents/skills/spatialml-debugging/
+/.agents/skills/spatialml/
+/.agents/skills/threejs-to-spatial/
+/PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md
+/.pico-env.json
+/.pico/
+/.pico-setup-resources.*.tmp/
+# <<< pico-cli managed <<<

@@ -66,7 +66,7 @@
 
 Get the APK from [Releases](https://github.com/MisakaMkotoo/TroveVR/releases). Current version: **1.4.0-beta** (`TroveVR-v1.4.0-beta_arm64-v8a.apk`).
 
-Requires a **PICO headset running a system that supports Spatial SDK 6.3.4** (PICO OS 6), arm64-v8a. The current test build is debug-signed; if an update reports a signature conflict, uninstall the older build first.
+Requires a **PICO headset running a system that supports Spatial SDK 6.3.4** (PICO OS 6), arm64-v8a. All builds use the same signing key, so future versions install over the current one; if an update reports a signature conflict, the old build came from a different key and must be uninstalled first.
 
 Install:
 

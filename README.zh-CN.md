@@ -64,7 +64,7 @@
 
 从 [Releases](https://github.com/MisakaMkotoo/TroveVR/releases) 下载 APK。当前版本：**1.4.0-beta**（`TroveVR-v1.4.0-beta_arm64-v8a.apk`）。
 
-要求：**PICO 一体机 + 支持 Spatial SDK 6.3.4 的系统**（PICO OS 6），arm64-v8a。当前测试包使用 debug 签名，若覆盖安装提示签名冲突请先卸载旧版。
+要求：**PICO 一体机 + 支持 Spatial SDK 6.3.4 的系统**（PICO OS 6），arm64-v8a。所有版本使用同一签名密钥，后续可直接覆盖安装；若提示签名冲突，说明旧包来自其他签名，需要先卸载。
 
 安装：
 

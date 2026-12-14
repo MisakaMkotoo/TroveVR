@@ -16,10 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -49,11 +51,13 @@ fun DiscCard(
     val colors = LocalTuneColors.current
     val bitmap = rememberArtworkThumbnail(artworkPath, targetPx = 600)
     val bitmapAlpha = rememberArtworkFadeAlpha(artworkPath, bitmap != null)
+    var remoteArtworkReady by remember(artworkUrl) { mutableStateOf(false) }
+    val artworkReady = bitmap != null || remoteArtworkReady || (artworkPath.isNullOrBlank() && artworkUrl.isNullOrBlank())
     val interactive = onClick != null || onLongClick != null
     val interactionSource = remember { MutableInteractionSource() }
     val liftState = rememberSpatialLiftState(
         spec = SpatialLiftDefaults.Cover,
-        enabled = interactive,
+        enabled = interactive && artworkReady,
         interactionSource = interactionSource,
     )
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -112,11 +116,13 @@ fun DiscCard(
                     bitmap = bitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize().alpha(bitmapAlpha),
+                    alpha = bitmapAlpha,
+                    modifier = Modifier.matchParentSize(),
                 )
                 !artworkUrl.isNullOrBlank() -> TuneRemoteImage(
                     url = artworkUrl,
                     sizePx = 600,
+                    onSuccess = { remoteArtworkReady = true },
                     modifier = Modifier.matchParentSize(),
                     fallback = {
                         MaterialSymbol(

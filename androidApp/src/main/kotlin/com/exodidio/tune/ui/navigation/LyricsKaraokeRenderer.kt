@@ -74,6 +74,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.cosh
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sinh
 import kotlin.math.sqrt
@@ -328,6 +329,7 @@ private data class KaraokeLayoutKey(
     val words: List<PlayerLyricWord>,
     val lineText: String,
     val style: TextStyle,
+    val color: Color,
     val maxWidthPx: Int,
     val alignEnd: Boolean,
 )
@@ -339,15 +341,16 @@ private object KaraokeWordLayoutCache {
         words: List<PlayerLyricWord>,
         lineText: String,
         style: TextStyle,
+        color: Color,
         maxWidthPx: Int,
         measurer: TextMeasurer,
         alignEnd: Boolean,
     ): KaraokeWordLayout {
-        val key = KaraokeLayoutKey(words, lineText, style, maxWidthPx, alignEnd)
+        val key = KaraokeLayoutKey(words, lineText, style, color, maxWidthPx, alignEnd)
         synchronized(cache) {
             cache.get(key)?.takeIf { !it.lineBitmap.isRecycled }?.let { return it }
         }
-        val created = layoutKaraokeWords(words, lineText, style, maxWidthPx, measurer, alignEnd)
+        val created = layoutKaraokeWords(words, lineText, style, color, maxWidthPx, measurer, alignEnd)
         synchronized(cache) {
             cache.put(key, created)
         }
@@ -356,11 +359,12 @@ private object KaraokeWordLayoutCache {
 }
 
 private val WordKaraokeLiftZ = 18.dp
-private val WordKaraokeHorizontalBleed = 14.dp
-private val WordKaraokeVerticalBleed = 26.dp
-private val LyricRowHorizontalBleed = 16.dp
-private val LyricRowBaseVerticalPadding = 10.dp
-private val LyricRowVerticalOverscan = 28.dp
+private val WordKaraokeInnerHorizontalBleed = 2.dp
+private val WordKaraokeInnerVerticalBleed = 6.dp
+internal val LyricRowHorizontalBleed = 28.dp
+internal val LyricRowBaseVerticalPadding = 10.dp
+internal val LyricRowVerticalOverscan = 72.dp
+private const val LyricActiveFocusMaxScale = 1.07f
 
 internal fun wordKaraokeLiftFactor(
     positionMs: Long,
@@ -374,7 +378,12 @@ internal fun wordKaraokeLiftFactor(
         (liftProgress * (liftProgress * 6f - 15f) + 10f)
 }
 
-/** 当前行的逐字扫亮 + 逐词真实 3D 上浮；每个词在上下左右均扩展足够留白的空间图层，避免透视放大或上下字形被截断。 */
+/**
+ * 当前行的逐字扫亮 + 逐词真实 3D 上浮。
+ * - 外层容器直接保有正向全量留白尺寸（无负坐标 `.offset`/`.layout` 折叠），
+ * - 每个词单层挂接组合后的 `.zOffset`（无嵌套 `.zOffset` 与父 `graphicsLayer` RenderNode），
+ * - 1.07x 聚焦缩放与边缘透明度直接在词 `Canvas` 内应用，彻底避免 PICO `PXR-HWUI` 下半截裁切。
+ */
 @Composable
 private fun WordKaraokeLine(
     words: List<PlayerLyricWord>,
@@ -383,20 +392,84 @@ private fun WordKaraokeLine(
     style: TextStyle,
     color: Color,
     rowAlpha: Float,
+    rowZOffsetDp: () -> Float = { 0f },
+    rowScale: () -> Float = { 1f },
+    rowCompositeAlpha: () -> Float = { 1f },
+    applyPerWordZOffset: Boolean = true,
     maxWidthPx: Int,
     alignEnd: Boolean = false,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current
-    val layout = remember(words, lineText, style, maxWidthPx, textMeasurer, alignEnd) {
-        KaraokeWordLayoutCache.getOrCreate(words, lineText, style, maxWidthPx, textMeasurer, alignEnd)
+    val layout = remember(words, lineText, style, color, maxWidthPx, textMeasurer, alignEnd) {
+        KaraokeWordLayoutCache.getOrCreate(words, lineText, style, color, maxWidthPx, textMeasurer, alignEnd)
     }
-    val hBleedPx = with(density) { WordKaraokeHorizontalBleed.toPx() }
-    val vBleedPx = with(density) { WordKaraokeVerticalBleed.toPx() }
-    val boxWidthDp = with(density) { (if (alignEnd) maxOf(maxWidthPx, layout.widthPx) else layout.widthPx).toDp() }
-    val boxHeightDp = with(density) { layout.heightPx.toDp() }
-    val bitmapOffsetY = -layout.bitmapTopPadPx
+    val textBoxWidthPx = if (alignEnd) maxOf(maxWidthPx, layout.widthPx) else layout.widthPx
+    val textBoxHeightPx = layout.heightPx
+    if (!applyPerWordZOffset) {
+        val boxWidthDp = with(density) { textBoxWidthPx.toDp() }
+        val boxHeightDp = with(density) { textBoxHeightPx.toDp() }
+        val lineBitmap = layout.lineBitmap
+        val drawPaints = remember { KaraokeDrawPaints() }
+        Canvas(
+            modifier = Modifier
+                .width(boxWidthDp)
+                .height(boxHeightDp),
+        ) {
+            val effectiveAlpha = (rowAlpha * rowCompositeAlpha()).coerceIn(0f, 1f)
+            if (effectiveAlpha <= 0.001f) return@Canvas
+            val dimAlpha = (255 * effectiveAlpha * 0.26f).roundToInt().coerceIn(0, 255)
+            val brightAlpha = (255 * effectiveAlpha).roundToInt().coerceIn(0, 255)
+            val positionMs = clock.value
+            val native = drawContext.canvas.nativeCanvas
+            val paint = drawPaints.bitmapPaint
+            layout.items.forEach { item ->
+                val duration = item.durationMs.coerceAtLeast(1L)
+                val start = item.word.startMs
+                val filled = positionMs >= start
+                val completed = positionMs >= start + duration
+                drawClippedLine(
+                    native, paint, lineBitmap, dimAlpha,
+                    item.x, item.top, item.width, item.height, 0f,
+                )
+                when {
+                    !filled -> Unit
+                    completed -> drawClippedLine(
+                        native, paint, lineBitmap, brightAlpha,
+                        item.x, item.top, item.width, item.height, 0f,
+                    )
+                    else -> {
+                        val progress = ((positionMs - start).toFloat() / duration).coerceIn(0f, 1f)
+                        val fadeWidth = (item.height * 0.5f).coerceAtLeast(1f)
+                        val fadeStart = item.x + (item.width + fadeWidth) * progress - fadeWidth
+                        val fadeEnd = fadeStart + fadeWidth
+                        drawMaskedWord(
+                            native = native,
+                            drawPaints = drawPaints,
+                            lineBitmap = lineBitmap,
+                            item = item,
+                            top = item.top,
+                            dy = 0f,
+                            fadeStart = fadeStart,
+                            fadeEnd = fadeEnd,
+                            fadeWidth = fadeWidth,
+                            brightAlpha = brightAlpha,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+    val containerHBleedPx = with(density) { LyricRowHorizontalBleed.toPx() }
+    val containerVBleedPx = with(density) { LyricRowVerticalOverscan.toPx() }
+    val wordHBleedPx = with(density) { WordKaraokeInnerHorizontalBleed.toPx() }
+    val wordVBleedPx = with(density) { WordKaraokeInnerVerticalBleed.toPx() }
+    val boxWidthDp = with(density) { (textBoxWidthPx + containerHBleedPx * 2f).toDp() }
+    val boxHeightDp = with(density) { (textBoxHeightPx + containerVBleedPx * 2f).toDp() }
+    val pivotX = if (alignEnd) textBoxWidthPx.toFloat() else 0f
+    val pivotY = textBoxHeightPx * 0.5f
 
     Box(
         modifier = Modifier
@@ -404,46 +477,73 @@ private fun WordKaraokeLine(
             .height(boxHeightDp),
     ) {
         val lineBitmap = layout.lineBitmap
-        val dimAlpha = (255 * rowAlpha * 0.26f).roundToInt().coerceIn(0, 255)
-        val brightAlpha = (255 * rowAlpha).roundToInt().coerceIn(0, 255)
         layout.items.forEachIndexed { index, item ->
             androidx.compose.runtime.key(index, item.word.startMs, item.x, item.top) {
                 val drawPaints = remember { KaraokeDrawPaints() }
                 val duration = item.durationMs.coerceAtLeast(1L)
                 val start = item.word.startMs
-                val originX = (item.x - hBleedPx).roundToInt()
-                val originY = (item.top - vBleedPx).roundToInt()
-                val slotW = ceil((item.x - originX) + item.width + hBleedPx).toInt().coerceAtLeast(1)
-                val slotH = ceil((item.top - originY) + item.height + vBleedPx).toInt().coerceAtLeast(1)
+                val minX = if (alignEnd) {
+                    pivotX + (item.x - pivotX) * LyricActiveFocusMaxScale
+                } else {
+                    item.x
+                }
+                val maxX = if (alignEnd) {
+                    pivotX + (item.x + item.width - pivotX)
+                } else {
+                    (item.x + item.width) * LyricActiveFocusMaxScale
+                }
+                val scaledTopAtMax = pivotY + (item.top - pivotY) * LyricActiveFocusMaxScale
+                val scaledBottomAtMax = pivotY + (item.top + item.height - pivotY) * LyricActiveFocusMaxScale
+                val minY = minOf(item.top, scaledTopAtMax)
+                val maxY = maxOf(item.top + item.height, scaledBottomAtMax)
+                val posX = floor(containerHBleedPx + minX - wordHBleedPx).toInt().coerceAtLeast(0)
+                val posY = floor(containerVBleedPx + minY - wordVBleedPx).toInt().coerceAtLeast(0)
+                val slotW = ceil((containerHBleedPx + maxX + wordHBleedPx) - posX).toInt().coerceAtLeast(1)
+                val slotH = ceil((containerVBleedPx + maxY + wordVBleedPx) - posY).toInt().coerceAtLeast(1)
                 val slotWidthDp = with(density) { slotW.toDp() }
                 val slotHeightDp = with(density) { slotH.toDp() }
+                val drawOriginX = posX - containerHBleedPx
+                val drawOriginY = posY - containerVBleedPx
 
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(originX, originY) }
+                        .zIndex(1f + index * 0.01f)
+                        .offset { IntOffset(posX, posY) }
                         .size(slotWidthDp, slotHeightDp)
                         .zOffset {
-                            if (reduceMotion) 0f
+                            val baseZ = rowZOffsetDp().dp.toPx()
+                            val wordLift = if (reduceMotion) 0f
                             else WordKaraokeLiftZ.toPx() * wordKaraokeLiftFactor(clock.value, start, duration)
+                            // Per-word monotonic Z stagger keeps coplanar overlapping word quads from Z-fighting at close range.
+                            val wordZStagger = (index * 0.12f).dp.toPx()
+                            baseZ + wordLift + wordZStagger
                         },
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
+                        val effectiveAlpha = (rowAlpha * rowCompositeAlpha()).coerceIn(0f, 1f)
+                        if (effectiveAlpha <= 0.001f) return@Canvas
+                        val dimAlpha = (255 * effectiveAlpha * 0.26f).roundToInt().coerceIn(0, 255)
+                        val brightAlpha = (255 * effectiveAlpha).roundToInt().coerceIn(0, 255)
                         val positionMs = clock.value
                         val filled = positionMs >= start
                         val completed = positionMs >= start + duration
+                        val currentScale = rowScale()
                         val native = drawContext.canvas.nativeCanvas
                         val paint = drawPaints.bitmapPaint
                         val saveOffset = native.save()
-                        native.translate(-originX.toFloat(), -originY.toFloat())
+                        native.translate(-drawOriginX, -drawOriginY)
+                        if (currentScale != 1f) {
+                            native.scale(currentScale, currentScale, pivotX, pivotY)
+                        }
                         drawClippedLine(
                             native, paint, lineBitmap, dimAlpha,
-                            item.x, item.top, item.width, item.height, bitmapOffsetY,
+                            item.x, item.top, item.width, item.height, 0f,
                         )
                         when {
                             !filled -> Unit
                             completed -> drawClippedLine(
                                 native, paint, lineBitmap, brightAlpha,
-                                item.x, item.top, item.width, item.height, bitmapOffsetY,
+                                item.x, item.top, item.width, item.height, 0f,
                             )
                             else -> {
                                 val progress = ((positionMs - start).toFloat() / duration).coerceIn(0f, 1f)
@@ -456,7 +556,7 @@ private fun WordKaraokeLine(
                                     lineBitmap = lineBitmap,
                                     item = item,
                                     top = item.top,
-                                    dy = bitmapOffsetY,
+                                    dy = 0f,
                                     fadeStart = fadeStart,
                                     fadeEnd = fadeEnd,
                                     fadeWidth = fadeWidth,
@@ -557,7 +657,6 @@ private data class KaraokeWordLayout(
     val items: List<KaraokeWordItem>,
     val widthPx: Int,
     val heightPx: Int,
-    val bitmapTopPadPx: Float,
     /** 整行一次排版渲染出的位图；逐词只按区间裁切绘制，保证字形度量与位置同源。 */
     val lineBitmap: android.graphics.Bitmap,
 )
@@ -571,13 +670,14 @@ private fun layoutKaraokeWords(
     words: List<PlayerLyricWord>,
     lineText: String,
     style: TextStyle,
+    color: Color,
     maxWidthPx: Int,
     measurer: TextMeasurer,
     alignEnd: Boolean = false,
 ): KaraokeWordLayout {
     val boldStyle = style.copy(
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = color,
         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
     )
     val width = maxWidthPx.coerceAtLeast(1)
@@ -586,20 +686,14 @@ private fun layoutKaraokeWords(
         style = boldStyle,
         constraints = Constraints(maxWidth = width),
     )
-    val bitmapTopPad = 16
-    val bitmapTopPadPx = bitmapTopPad.toFloat()
-    val bitmapWidth = (paragraph.size.width + 16).coerceAtLeast(1)
-    val bitmapHeight = (paragraph.size.height + bitmapTopPad * 2).coerceAtLeast(1)
+    val bitmapWidth = (paragraph.size.width + 32).coerceAtLeast(1)
+    val bitmapHeight = (paragraph.size.height + 32).coerceAtLeast(1)
     val lineBitmap = android.graphics.Bitmap.createBitmap(
         bitmapWidth,
         bitmapHeight,
         android.graphics.Bitmap.Config.ARGB_8888,
     )
-    val composeCanvas = androidx.compose.ui.graphics.Canvas(lineBitmap.asImageBitmap())
-    composeCanvas.save()
-    composeCanvas.translate(0f, bitmapTopPadPx)
-    paragraph.multiParagraph.paint(composeCanvas)
-    composeCanvas.restore()
+    paragraph.multiParagraph.paint(androidx.compose.ui.graphics.Canvas(lineBitmap.asImageBitmap()))
     val items = ArrayList<KaraokeWordItem>(words.size)
     var cursor = 0
     words.forEachIndexed { index, word ->
@@ -629,17 +723,25 @@ private fun layoutKaraokeWords(
             val segmentEnd = minOf(end, paragraph.getLineEnd(lineIndex, visibleEnd = false))
             if (segmentEnd <= segmentStart) continue
             if (lineText.substring(segmentStart, segmentEnd).isBlank()) continue
-            val left = paragraph.getBoundingBox(segmentStart).left
-            val right = paragraph.getBoundingBox(segmentEnd - 1).right
-            if (right <= left) continue
-            val topPad = if (lineIndex == 0) bitmapTopPadPx else 0f
-            val bottomPad = if (lineIndex == paragraph.lineCount - 1) bitmapTopPadPx else 0f
+            var minLeft = Float.POSITIVE_INFINITY
+            var maxRight = Float.NEGATIVE_INFINITY
+            for (charIndex in segmentStart until segmentEnd) {
+                val box = paragraph.getBoundingBox(charIndex)
+                if (box.right > box.left) {
+                    minLeft = minOf(minLeft, box.left)
+                    maxRight = maxOf(maxRight, box.right)
+                }
+            }
+            if (!minLeft.isFinite() || maxRight <= minLeft) continue
+            val lineTop = paragraph.getLineTop(lineIndex)
+            val baseHeight = paragraph.getLineBottom(lineIndex) - lineTop
+            val extraBottom = if (lineIndex == paragraph.lineCount - 1) 24f else 0f
             items += KaraokeWordItem(
                 word = word,
-                x = left,
-                top = paragraph.getLineTop(lineIndex) - topPad,
-                width = right - left,
-                height = (paragraph.getLineBottom(lineIndex) - paragraph.getLineTop(lineIndex)) + topPad + bottomPad,
+                x = minLeft,
+                top = lineTop,
+                width = maxRight - minLeft,
+                height = baseHeight + extraBottom,
                 durationMs = effectiveDuration,
             )
         }
@@ -648,7 +750,6 @@ private fun layoutKaraokeWords(
         items = items,
         widthPx = paragraph.size.width.coerceAtLeast(1),
         heightPx = paragraph.size.height.coerceAtLeast(1),
-        bitmapTopPadPx = bitmapTopPadPx,
         lineBitmap = lineBitmap,
     )
 }
@@ -813,9 +914,11 @@ internal fun SyncedLyricRow(
     clock: State<Long>? = null,
     textWidthPx: Int = 0,
     distance: Int,
+    rowIndex: Int = 0,
     onClick: () -> Unit,
     fontScale: Float = 1f,
     hiddenAsFallen: Boolean = false,
+    edgeAlpha: () -> Float = { 1f },
 ) {
     val colors = LocalTuneColors.current
     val latestOnClick = rememberUpdatedState(onClick)
@@ -868,86 +971,11 @@ internal fun SyncedLyricRow(
     val zOrder = if (hiddenAsFallen) 0f else (LyricTrailMaxRows + 1 - distance.coerceIn(0, LyricTrailMaxRows + 1)).toFloat()
     val lyricInteractionSource = remember { MutableInteractionSource() }
     val textAlign = if (line.alignEnd) TextAlign.End else TextAlign.Start
-    // 外层折叠掉额外垂直过扫描，既保持原本舒适的行距，又让内层 3D RenderNode 上下各有 +28dp 余量防止上浮放大后截断。
-    Box(
-        modifier = Modifier
-            .zIndex(zOrder)
-            .then(
-                if (line.alignEnd) Modifier.fillMaxWidth()
-                else Modifier.wrapContentWidth(Alignment.Start),
-            )
-            .layout { measurable, constraints ->
-                val overscanPx = LyricRowVerticalOverscan.roundToPx()
-                val placeable = measurable.measure(constraints)
-                val compactHeight = (placeable.height - overscanPx * 2).coerceAtLeast(0)
-                layout(placeable.width, compactHeight) {
-                    placeable.place(0, -overscanPx)
-                }
-            }
-            .clickable(
-                enabled = !hiddenAsFallen,
-                interactionSource = lyricInteractionSource,
-                indication = null,
-                role = Role.Button,
-            ) { latestOnClick.value() }
-            .testTag("synced_lyric_${line.timestampSeconds}"),
-    ) {
-        Column(
-            modifier = Modifier
-                .zOffset { animatedZOffsetDp.dp.toPx() }
-                .graphicsLayer {
-                    alpha = fallenAlpha
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, 0.5f)
-                    clip = false
-                }
-                .then(
-                    if (line.alignEnd) Modifier.fillMaxWidth()
-                    else Modifier.wrapContentWidth(Alignment.Start),
-                )
-                .padding(
-                    horizontal = LyricRowHorizontalBleed,
-                    vertical = LyricRowBaseVerticalPadding + LyricRowVerticalOverscan,
-                ),
-        ) {
-        if (line.isCountdown) {
-            InterludeDots(
-                words = words,
-                clock = clock,
-                color = colors.onPrimary,
-                rowAlpha = opacity,
-                emPx = with(density) { primaryBase.scaledBy(fontScale).fontSize.toPx() },
-                slotHeightPx = with(density) { primaryStyle.lineHeight.toPx() },
-            )
-        } else if (distance == 0 && line.words.isNotEmpty() && clock != null && textWidthPx > 0) {
-            WordKaraokeLine(
-                words = line.words,
-                lineText = line.primary,
-                clock = clock,
-                style = primaryStyle,
-                color = colors.onPrimary,
-                rowAlpha = opacity,
-                maxWidthPx = textWidthPx,
-                alignEnd = line.alignEnd,
-            )
-        } else {
-            val textWidthLimitModifier = if (textWidthPx > 0) {
-                Modifier.widthIn(max = with(density) { textWidthPx.toDp() })
-            } else {
-                Modifier
-            }
-            Text(
-                text = line.primary,
-                color = colors.onPrimary.copy(alpha = opacity),
-                style = primaryStyle,
-                textAlign = textAlign,
-                modifier = textWidthLimitModifier.then(
-                    if (line.alignEnd) Modifier.fillMaxWidth() else Modifier,
-                ),
-                fontWeight = FontWeight.Bold,
-            )
-        }
+    val hasWordKaraoke = !line.isCountdown && distance == 0 && line.words.isNotEmpty() && clock != null && textWidthPx > 0
+    val hasExtraRows = line.accompaniments.isNotEmpty() || line.secondary != null
+
+    @Composable
+    fun LyricExtraRows() {
         line.accompaniments.forEach { accompaniment ->
             AccompanimentRow(
                 accompaniment = accompaniment,
@@ -987,6 +1015,156 @@ internal fun SyncedLyricRow(
             }
         }
     }
+
+    if (hasWordKaraoke) {
+        val textMeasurer = rememberTextMeasurer()
+        val karaokeColor = colors.onPrimary
+        val karaokeLayout = remember(line.words, line.primary, primaryStyle, karaokeColor, textWidthPx, textMeasurer, line.alignEnd) {
+            KaraokeWordLayoutCache.getOrCreate(
+                line.words,
+                line.primary,
+                primaryStyle,
+                karaokeColor,
+                textWidthPx,
+                textMeasurer,
+                line.alignEnd,
+            )
+        }
+        val primaryLineHeightDp = with(density) { karaokeLayout.heightPx.toDp() }
+        // 逐字焦点行：不经外层压缩 Box 与 RenderNode 嵌套，词块直接以单层 .zOffset 置入全量留白 Box 中。
+        Box(
+            modifier = Modifier
+                .zIndex(zOrder)
+                .then(
+                    if (line.alignEnd) Modifier.fillMaxWidth()
+                    else Modifier.wrapContentWidth(Alignment.Start),
+                )
+                .padding(vertical = LyricRowBaseVerticalPadding),
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = LyricRowHorizontalBleed, vertical = LyricRowVerticalOverscan)
+                    .clickable(
+                        enabled = !hiddenAsFallen,
+                        interactionSource = lyricInteractionSource,
+                        indication = null,
+                        role = Role.Button,
+                    ) { latestOnClick.value() }
+                    .testTag("synced_lyric_${line.timestampSeconds}"),
+            )
+            WordKaraokeLine(
+                words = line.words,
+                lineText = line.primary,
+                clock = clock,
+                style = primaryStyle,
+                color = karaokeColor,
+                rowAlpha = opacity,
+                rowZOffsetDp = { animatedZOffsetDp },
+                rowScale = { scale },
+                rowCompositeAlpha = { fallenAlpha * edgeAlpha() },
+                maxWidthPx = textWidthPx,
+                alignEnd = line.alignEnd,
+            )
+            if (hasExtraRows) {
+                Column(
+                    modifier = Modifier
+                        .align(if (line.alignEnd) Alignment.TopEnd else Alignment.TopStart)
+                        .then(
+                            if (line.alignEnd) Modifier.fillMaxWidth()
+                            else Modifier.wrapContentWidth(Alignment.Start),
+                        )
+                        .padding(
+                            start = LyricRowHorizontalBleed,
+                            end = LyricRowHorizontalBleed,
+                            top = LyricRowVerticalOverscan + primaryLineHeightDp,
+                            bottom = LyricRowVerticalOverscan,
+                        )
+                        .zOffset { (animatedZOffsetDp - 1.5f).coerceAtLeast(0.5f).dp.toPx() }
+                        .graphicsLayer {
+                            alpha = fallenAlpha * edgeAlpha()
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, 0f)
+                            clip = false
+                        },
+                ) {
+                    LyricExtraRows()
+                }
+            }
+        }
+    } else {
+        // 普通文本 / 间奏行：直接由外层 SyncedLyricsList 布局折叠留白，取消局部紧致外包 Box，防止空间 RenderNode 裁剪。
+        Column(
+            modifier = Modifier
+                .zIndex(zOrder)
+                .then(
+                    if (line.alignEnd) Modifier.fillMaxWidth()
+                    else Modifier.wrapContentWidth(Alignment.Start),
+                )
+                .zOffset {
+                    val baseZ = if (hiddenAsFallen) {
+                        0f
+                    } else {
+                        animatedZOffsetDp + (rowIndex % 5) * 0.25f + 0.5f
+                    }
+                    baseZ.dp.toPx()
+                }
+                .graphicsLayer {
+                    alpha = fallenAlpha * edgeAlpha()
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, 0.5f)
+                    clip = false
+                }
+                .padding(
+                    horizontal = LyricRowHorizontalBleed,
+                    vertical = LyricRowBaseVerticalPadding + LyricRowVerticalOverscan,
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (line.alignEnd) Modifier.fillMaxWidth()
+                        else Modifier.wrapContentWidth(Alignment.Start),
+                    )
+                    .clickable(
+                        enabled = !hiddenAsFallen,
+                        interactionSource = lyricInteractionSource,
+                        indication = null,
+                        role = Role.Button,
+                    ) { latestOnClick.value() }
+                    .testTag("synced_lyric_${line.timestampSeconds}"),
+            ) {
+                if (line.isCountdown) {
+                    InterludeDots(
+                        words = words,
+                        clock = clock,
+                        color = colors.onPrimary,
+                        rowAlpha = opacity,
+                        emPx = with(density) { primaryBase.scaledBy(fontScale).fontSize.toPx() },
+                        slotHeightPx = with(density) { primaryStyle.lineHeight.toPx() },
+                    )
+                } else {
+                    val textWidthLimitModifier = if (textWidthPx > 0) {
+                        Modifier.widthIn(max = with(density) { textWidthPx.toDp() })
+                    } else {
+                        Modifier
+                    }
+                    Text(
+                        text = line.primary,
+                        color = colors.onPrimary.copy(alpha = opacity),
+                        style = primaryStyle,
+                        textAlign = textAlign,
+                        modifier = textWidthLimitModifier.then(
+                            if (line.alignEnd) Modifier.fillMaxWidth() else Modifier,
+                        ),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                LyricExtraRows()
+            }
+        }
     }
 }
 
@@ -1041,6 +1219,7 @@ private fun AccompanimentRow(
                 style = style,
                 color = color,
                 rowAlpha = alpha,
+                applyPerWordZOffset = false,
                 maxWidthPx = maxWidthPx,
                 alignEnd = alignEnd,
             )

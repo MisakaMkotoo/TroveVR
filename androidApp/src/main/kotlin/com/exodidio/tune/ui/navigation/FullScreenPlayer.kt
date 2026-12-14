@@ -110,6 +110,7 @@ import com.exodidio.tune.ui.components.spatialLiftLayer
 import com.exodidio.tune.ui.components.spatialLiftShadow
 import com.exodidio.tune.ui.components.spatialLiftTarget
 import com.exodidio.tune.ui.components.spatialLiftZIndex
+import com.exodidio.tune.ui.components.spatialLiftZOffset
 import com.exodidio.tune.ui.theme.LocalTuneColors
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -201,6 +202,8 @@ internal fun FullScreenPlayer(
     onExpansionProgressChanged: (Float) -> Unit = {},
     focusedMode: Boolean = false,
     onToggleFocus: (() -> Unit)? = null,
+    onEnterVrMode: (() -> Unit)? = null,
+    onOpenMoreActions: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
 ) {
@@ -573,6 +576,20 @@ internal fun FullScreenPlayer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (onEnterVrMode != null) {
+                                val enterVrLabel = stringResource(R.string.enter_immersive_vr)
+                                PlayerHeaderActionButton(
+                                    label = enterVrLabel,
+                                    onClick = onEnterVrMode,
+                                    surfaceColor = fullScreenSecondaryControlBackground(effectivePlayerColors),
+                                    borderColor = effectivePlayerColors.borderGlass,
+                                ) {
+                                    PlayerVrModeGlyph(
+                                        tint = effectivePlayerColors.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                             if (onToggleFocus != null) {
                                 PlayerHeaderActionButton(
                                     label = focusLabel,
@@ -641,10 +658,19 @@ internal fun FullScreenPlayer(
                                         onNext = onNext,
                                         canNavigatePrevious = canNavigatePrevious,
                                         canNavigateNext = canNavigateNext,
+                                        enabled = false,
                                     ) {
+                                        val coverShape = RoundedCornerShape(FullScreenArtworkCornerRadius)
+                                        val coverLiftEnabled = !isCardInspectActive && cardInspectLiftProgress <= 0.01f
+                                        val coverLiftState = rememberSpatialLiftState(
+                                            spec = SpatialLiftDefaults.Cover,
+                                            enabled = coverLiftEnabled,
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .size(desktopArtworkSize)
+                                                .spatialLiftZIndex(coverLiftState)
+                                                .spatialLiftTarget(coverLiftState, enabled = coverLiftEnabled, observePointerPress = false)
                                                 .onGloballyPositioned { coords ->
                                                     val rect = coords.boundsInRoot()
                                                     if (rect.width > 0f && rect.height > 0f) {
@@ -653,56 +679,73 @@ internal fun FullScreenPlayer(
                                                 },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            FullScreenPlayerArtwork(
-                                                artwork = coverArtwork,
-                                                outgoingArtwork = outgoingArtwork,
-                                                incomingArtwork = incomingArtwork,
-                                                crossfadeProgress = crossfadeProgress,
-                                                isArtworkCrossfading = isArtworkCrossfading,
-                                                fullscreen = fullscreenArtworkEnabled,
-                                                swap = artworkSwap,
-                                                cornerRadius = FullScreenArtworkCornerRadius,
-                                                vinylRingWearEnabled = funFeatures.vinylRingWear,
-                                                vinylWearProgress = computeVinylWearProgress(currentTrackPlayCount),
-                                                gyroSheenEnabled = funFeatures.gyroSheenAndKnobDetent,
-                                                isCompactPanelOpen = false,
+                                            // Keep zOffset unconditionally attached above pointerInput so toggling
+                                            // coverLiftEnabled on long-press start never cancels artworkCardInspectGesture.
+                                            Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .semantics { testTag = FullScreenPlayerArtworkTestTag }
-                                                    .artworkCardInspectGesture(
-                                                        enabled = cardInspectEnabled,
-                                                        trackKey = item.trackId,
-                                                        onInspectStart = { isCardInspectActive = true },
-                                                        onInspectDragDelta = { cardInspectDragDelta = it },
-                                                        onInspectEnd = {
-                                                            isCardInspectActive = false
-                                                            cardInspectDragDelta = Offset.Zero
-                                                        },
-                                                    )
-                                                    .pointerInput(item.trackId, isPreparing) {
-                                                        if (isPreparing) return@pointerInput
-                                                        detectTapGestures(
-                                                            onDoubleTap = { tapOffset ->
-                                                                val dur = latestDurationMs.value
-                                                                if (dur <= 0L) return@detectTapGestures
-                                                                val isForward = tapOffset.x >= size.width / 2f
-                                                                val targetMs = (displayedPositionMs.longValue + if (isForward) 10_000L else -10_000L)
-                                                                    .coerceIn(0L, dur)
-                                                                lyricsSeekPositionMs = targetMs
-                                                                lyricsSeekRequestId += 1
-                                                                latestOnSeek.value(targetMs)
-                                                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                                doubleTapSeekFeedback = isForward to System.nanoTime()
-                                                            },
-                                                        )
-                                                    }
+                                                    .spatialLiftZOffset(coverLiftState)
                                                     .graphicsLayer {
                                                         alpha = if (cardInspectLiftProgress > 0.01f) 0f else 1f
                                                         scaleX = artworkScale
                                                         scaleY = artworkScale
-                                                    },
-                                            )
-                                            DoubleTapSeekFeedbackBadge(feedback = doubleTapSeekFeedback)
+                                                    }
+                                                    .spatialLiftShadow(coverLiftState, coverShape)
+                                                    .spatialLiftLayer(coverLiftState, coverShape, applyZOffset = false),
+                                            ) {
+                                                FullScreenPlayerArtwork(
+                                                    artwork = coverArtwork,
+                                                    outgoingArtwork = outgoingArtwork,
+                                                    incomingArtwork = incomingArtwork,
+                                                    crossfadeProgress = crossfadeProgress,
+                                                    isArtworkCrossfading = isArtworkCrossfading,
+                                                    fullscreen = fullscreenArtworkEnabled,
+                                                    swap = artworkSwap,
+                                                    cornerRadius = FullScreenArtworkCornerRadius,
+                                                    vinylRingWearEnabled = funFeatures.vinylRingWear,
+                                                    vinylWearProgress = computeVinylWearProgress(currentTrackPlayCount),
+                                                    gyroSheenEnabled = funFeatures.gyroSheenAndKnobDetent,
+                                                    isCompactPanelOpen = false,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .semantics { testTag = FullScreenPlayerArtworkTestTag }
+                                                        .artworkCardInspectGesture(
+                                                            enabled = cardInspectEnabled,
+                                                            trackKey = item.trackId,
+                                                            onInspectStart = { isCardInspectActive = true },
+                                                            onInspectDragDelta = { cardInspectDragDelta = it },
+                                                            onInspectEnd = {
+                                                                isCardInspectActive = false
+                                                                cardInspectDragDelta = Offset.Zero
+                                                            },
+                                                        )
+                                                        .pointerInput(item.trackId, isPreparing) {
+                                                            if (isPreparing) return@pointerInput
+                                                            detectTapGestures(
+                                                                onDoubleTap = { tapOffset ->
+                                                                    val dur = latestDurationMs.value
+                                                                    if (dur <= 0L) return@detectTapGestures
+                                                                    val isForward = tapOffset.x >= size.width / 2f
+                                                                    val targetMs = (displayedPositionMs.longValue + if (isForward) 10_000L else -10_000L)
+                                                                        .coerceIn(0L, dur)
+                                                                    lyricsSeekPositionMs = targetMs
+                                                                    lyricsSeekRequestId += 1
+                                                                    latestOnSeek.value(targetMs)
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                                    doubleTapSeekFeedback = isForward to System.nanoTime()
+                                                                },
+                                                            )
+                                                        },
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .spatialLiftZOffset(coverLiftState),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                DoubleTapSeekFeedbackBadge(feedback = doubleTapSeekFeedback)
+                                            }
                                         }
                                     }
                                     Spacer(Modifier.height(18.dp))
@@ -730,7 +773,13 @@ internal fun FullScreenPlayer(
                                         onTrackGoToArtist = onTrackGoToArtist,
                                         onTrackContextBottomSheet = onTrackContextBottomSheet,
                                         onCloseFullscreenThen = onCloseFullscreenThen,
-                                        onMoreClick = { isMoreActionsSheetOpen = true },
+                                        onMoreClick = {
+                                            if (onOpenMoreActions != null) {
+                                                onOpenMoreActions()
+                                            } else {
+                                                isMoreActionsSheetOpen = true
+                                            }
+                                        },
                                     )
                                     Spacer(Modifier.height(16.dp))
                                     FullScreenPlayerControls(
@@ -819,8 +868,7 @@ internal fun FullScreenPlayer(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .fillMaxWidth()
-                                            .clipToBounds(),
+                                            .fillMaxWidth(),
                                     ) {
                                         AnimatedContent(
                                             targetState = rightPanel,
@@ -964,7 +1012,13 @@ internal fun FullScreenPlayer(
                             onTrackGoToArtist = onTrackGoToArtist,
                             onTrackContextBottomSheet = onTrackContextBottomSheet,
                             onCloseFullscreenThen = onCloseFullscreenThen,
-                            onMoreClick = { isMoreActionsSheetOpen = true },
+                            onMoreClick = {
+                                if (onOpenMoreActions != null) {
+                                    onOpenMoreActions()
+                                } else {
+                                    isMoreActionsSheetOpen = true
+                                }
+                            },
                             onQueueTrackSelected = onQueueTrackSelected,
                             onQueueTrackRemoved = onQueueTrackRemoved,
                             onQueueReordered = onQueueReordered,
@@ -974,7 +1028,7 @@ internal fun FullScreenPlayer(
                             onDeduplicateQueue = onDeduplicateQueue,
                             glassHazeState = glassHazeState,
                         )
-                        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = lyricsView,
                                 modifier = Modifier.fillMaxSize(),
@@ -1082,7 +1136,7 @@ internal fun FullScreenPlayer(
                 currentTrackPlayCount = currentTrackPlayCount,
                 onLiftProgressChanged = { cardInspectLiftProgress = it },
             )
-            if (isMoreActionsSheetOpen) {
+            if (onOpenMoreActions == null && isMoreActionsSheetOpen) {
                 PlayerMoreActionsBottomSheet(
                     item = item,
                     contextTrack = contextTrack,
@@ -1128,14 +1182,10 @@ private fun PlayerHeaderActionButton(
     )
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(44.dp)
             .spatialLiftZIndex(liftState)
             .spatialLiftTarget(liftState, enabled = true)
-            .spatialLiftShadow(liftState, CircleShape)
-            .spatialLiftLayer(liftState, CircleShape)
-            .clip(CircleShape)
-            .background(surfaceColor)
-            .border(0.5.dp, borderColor, CircleShape)
+            .spatialLiftZOffset(liftState)
             .clickable(
                 role = Role.Button,
                 interactionSource = interactionSource,
@@ -1146,7 +1196,18 @@ private fun PlayerHeaderActionButton(
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .spatialLiftShadow(liftState, CircleShape)
+                .spatialLiftLayer(liftState, CircleShape, applyZOffset = false)
+                .clip(CircleShape)
+                .background(surfaceColor)
+                .border(0.5.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
     }
 }
 
@@ -1223,5 +1284,55 @@ private fun PlayerFocusModeGlyph(
                 cornerRadius = CornerRadius(corner * 0.7f, corner * 0.7f),
             )
         }
+    }
+}
+
+@Composable
+private fun PlayerVrModeGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.6.dp.toPx()
+        // Outer rounded visor outline with lower nose bridge notch suggesting VR immersion.
+        val left = w * 0.12f
+        val right = w * 0.88f
+        val top = h * 0.27f
+        val bottom = h * 0.74f
+        val r = w * 0.14f
+        val bridgeHalf = w * 0.11f
+        val bridgeHeight = h * 0.11f
+        val path = Path().apply {
+            moveTo(left + r, top)
+            lineTo(right - r, top)
+            quadraticTo(right, top, right, top + r)
+            lineTo(right, bottom - r)
+            quadraticTo(right, bottom, right - r, bottom)
+            lineTo(w * 0.5f + bridgeHalf, bottom)
+            quadraticTo(w * 0.5f, bottom - bridgeHeight, w * 0.5f - bridgeHalf, bottom)
+            lineTo(left + r, bottom)
+            quadraticTo(left, bottom, left, bottom - r)
+            lineTo(left, top + r)
+            quadraticTo(left, top, left + r, top)
+            close()
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        // Subtle twin eye lenses inside the visor.
+        drawCircle(
+            color = tint.copy(alpha = 0.85f),
+            radius = w * 0.06f,
+            center = Offset(w * 0.35f, h * 0.49f),
+        )
+        drawCircle(
+            color = tint.copy(alpha = 0.85f),
+            radius = w * 0.06f,
+            center = Offset(w * 0.65f, h * 0.49f),
+        )
     }
 }

@@ -376,3 +376,11 @@ JavaScript / Node.js
 ## 禁止怀疑用户给出的诊断与复现事实
 
 完整条款见 `.qoder/rules/trust-user-diagnosis.md`：用户说"这是你引入的"即视为事实，先回退到用户指认的基线再定位修复；不得要求用户重复复现或做对照测试，不得提出"可能不是这次改动"之类的质疑。
+
+## 禁止擅自劣化用户要求的效果
+
+完整条款见 `.qoder/rules/no-unapproved-downgrade.md`：禁止未经用户同意擅自删除、降级或削弱用户明确要求的效果；降级/删减只能作为方案供用户确认，未经明确同意不得直接改动代码落地。
+
+## 放大与 3D 浮起控件容器余量规范
+
+完整条款见 `.qoder/rules/spatial-container-headroom.md`：凡包含缩放、Z 轴浮起或扩展阴影的控件，外层交互/布局容器与独立 `Augment` 面板必须留出充足未裁切余量，禁止用紧贴视觉尺寸的盒体和 `.clip(...)`/`.clipToBounds()` 截断控件；同时禁止在运行中的 `pointerInput` 长按/拖拽手势上游通过 `if (...)` 条件增删 `spatialLiftZOffset`/`zOffset` 等 Modifier 节点。

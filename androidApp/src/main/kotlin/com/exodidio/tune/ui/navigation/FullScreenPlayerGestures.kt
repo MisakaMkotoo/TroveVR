@@ -70,6 +70,7 @@ internal fun FullScreenPlayerSwipeTarget(
     canNavigateNext: Boolean,
     modifier: Modifier = Modifier,
     movesContent: Boolean = false,
+    enabled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -81,42 +82,53 @@ internal fun FullScreenPlayerSwipeTarget(
     val maximumOffsetPx = with(density) { FullScreenPlayerSwipeMaximum.toPx() }
     val thresholdPx = with(density) { FullScreenPlayerSwipeThreshold.toPx() }
     val velocityMinimumPx = with(density) { FullScreenPlayerSwipeVelocityMinimum.toPx() }
+    if (!enabled && (swipeState.isDragging || swipeState.dragOffset != 0f)) {
+        swipeState.reset()
+    }
     Box(
-        modifier = modifier.fillMaxWidth().semantics { this.testTag = testTag }
-            .pointerInput(maximumOffsetPx, thresholdPx, velocityMinimumPx) {
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        swipeState.dragOffset = 0f
-                        swipeState.gestureHorizontalOffset = 0f
-                        swipeState.verticalDragOffset = 0f
-                        swipeState.dragStartedAtMs = android.os.SystemClock.uptimeMillis()
-                        swipeState.isDragging = true
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        swipeState.gestureHorizontalOffset += dragAmount
-                        swipeState.dragOffset = swipeState.gestureHorizontalOffset.coerceIn(-maximumOffsetPx, maximumOffsetPx)
-                        change.consume()
-                    },
-                    onDragCancel = { swipeState.reset() },
-                    onDragEnd = {
-                        val durationMs = (android.os.SystemClock.uptimeMillis() - swipeState.dragStartedAtMs).coerceAtLeast(1L)
-                        val direction = swipeState.gestureHorizontalOffset.compareTo(0f)
-                        val dispatch = shouldDispatchFullScreenSwipe(
-                            swipeState.gestureHorizontalOffset,
-                            swipeState.verticalDragOffset,
-                            thresholdPx,
-                            swipeState.gestureHorizontalOffset / durationMs,
-                            FullScreenPlayerSwipeVelocityPxPerMs,
-                            velocityMinimumPx,
-                        ) && canDispatchQueueSwipe(direction, latestCanNavigatePrevious, latestCanNavigateNext)
-                        swipeState.reset()
-                        if (dispatch) {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                            if (direction < 0) latestOnNext() else latestOnPrevious()
-                        }
-                    },
-                )
-            },
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { this.testTag = testTag }
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(maximumOffsetPx, thresholdPx, velocityMinimumPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                swipeState.dragOffset = 0f
+                                swipeState.gestureHorizontalOffset = 0f
+                                swipeState.verticalDragOffset = 0f
+                                swipeState.dragStartedAtMs = android.os.SystemClock.uptimeMillis()
+                                swipeState.isDragging = true
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                swipeState.gestureHorizontalOffset += dragAmount
+                                swipeState.dragOffset = swipeState.gestureHorizontalOffset.coerceIn(-maximumOffsetPx, maximumOffsetPx)
+                                change.consume()
+                            },
+                            onDragCancel = { swipeState.reset() },
+                            onDragEnd = {
+                                val durationMs = (android.os.SystemClock.uptimeMillis() - swipeState.dragStartedAtMs).coerceAtLeast(1L)
+                                val direction = swipeState.gestureHorizontalOffset.compareTo(0f)
+                                val dispatch = shouldDispatchFullScreenSwipe(
+                                    swipeState.gestureHorizontalOffset,
+                                    swipeState.verticalDragOffset,
+                                    thresholdPx,
+                                    swipeState.gestureHorizontalOffset / durationMs,
+                                    FullScreenPlayerSwipeVelocityPxPerMs,
+                                    velocityMinimumPx,
+                                ) && canDispatchQueueSwipe(direction, latestCanNavigatePrevious, latestCanNavigateNext)
+                                swipeState.reset()
+                                if (dispatch) {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    if (direction < 0) latestOnNext() else latestOnPrevious()
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Box(if (movesContent) Modifier.graphicsLayer { translationX = displayedOffset } else Modifier) { content() }
     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.DefaultAlpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
@@ -140,6 +141,8 @@ fun TuneRemoteImage(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    alpha: Float = DefaultAlpha,
+    onSuccess: (() -> Unit)? = null,
     fallback: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -153,8 +156,10 @@ fun TuneRemoteImage(
                 imageLoader = imageLoader,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                alpha = alpha,
                 onSuccess = { state ->
                     prewarmDominantColorFromRemoteImage(context, url, sizedUrl, state.result.image)
+                    onSuccess?.invoke()
                 },
                 modifier = Modifier.matchParentSize(),
             )

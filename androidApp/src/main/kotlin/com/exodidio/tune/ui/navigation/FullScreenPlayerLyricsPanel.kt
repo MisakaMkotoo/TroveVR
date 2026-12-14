@@ -32,8 +32,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
@@ -127,7 +125,6 @@ internal fun FullScreenPlayerLyricsPanel(
     val targetFrameRate = if (isPlaying) maxRefreshRate else 60f
     Box(
         modifier = modifier
-            .clipToBounds()
             .preferredFrameRate(targetFrameRate)
             .pointerInput(Unit) {
                 // 只有没被歌词文字消费的点击才会到这里：行间、短句右侧、上下留白。
@@ -165,7 +162,7 @@ internal fun FullScreenPlayerLyricsPanel(
             )
             else -> PlainLyricsList(
                 lines = parsedLines,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().clipToBounds(),
                 translationVisible = translationVisible,
                 bottomInsetPx = bottomInsetPx,
                 fullscreen = fullscreen,
@@ -245,8 +242,9 @@ private fun SyncedLyricsList(
     // 布局期回填的实测行高与屏幕 Y；只在主线程布局/事件中读写，不参与重组。
     val measuredHeights = remember(lines) { IntArray(lines.size) }
     val placedScreenYs = remember(lines) { FloatArray(lines.size) }
+    // 每行用独立的 MutableFloatState 承载边缘淡出透明度，确保非焦点行的 graphicsLayer 在滚动进视口时能即时重绘而不触发重组或重测。
+    val rowEdgeAlphas = remember(lines) { Array(lines.size) { mutableFloatStateOf(1f) } }
     val edgeRangePx = with(density) { 60.dp.toPx() }
-    val maskPaints = remember { VerticalMaskPaints() }
     val rowBottomPaddingPx = with(density) { 10.dp.roundToPx() }
     var hasPositionedInitialLine by remember(lines) { mutableStateOf(false) }
     var previousActiveIndex by remember(lines) { mutableStateOf<Int?>(null) }
@@ -714,7 +712,6 @@ private fun SyncedLyricsList(
     )
     Box(
         modifier = modifier
-            .clipToBounds()
             .onSizeChanged {
                 viewportHeightPx = it.height
                 viewportWidthPx = it.width
@@ -754,106 +751,117 @@ private fun SyncedLyricsList(
             },
         contentAlignment = Alignment.TopStart,
     ) {
-        Box(
+        Layout(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithContent {
-                    val cutoff = (size.height - bottomInsetPx).coerceIn(0f, size.height)
-                    drawLyricsEdgeFade(
-                        bottomCutoff = cutoff,
-                        edgeRange = edgeRangePx,
-                        edgeFadeStops = LyricsEdgeFadeStops,
-                        maskPaints = maskPaints,
-                    ) {
-                        clipRect(top = 0f, bottom = cutoff) { this@drawWithContent.drawContent() }
+                .testTag("synced_lyrics_list"),
+            content = {
+                lines.forEachIndexed { index, line ->
+                    // 距离 >= LyricTrailMaxRows 的远端行共享相同透明度与弹簧，钳位后换行不再触发全列表重组。
+                    val clampedDistance = if (activeIndex >= 0) {
+                        minOf(abs(index - activeIndex), LyricTrailMaxRows)
+                    } else {
+                        Int.MAX_VALUE
                     }
-                },
-        ) {
-            Layout(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("synced_lyrics_list"),
-                content = {
-                    lines.forEachIndexed { index, line ->
-                        // 距离 >= LyricTrailMaxRows 的远端行共享相同透明度与弹簧，钳位后换行不再触发全列表重组。
-                        val clampedDistance = if (activeIndex >= 0) {
-                            minOf(abs(index - activeIndex), LyricTrailMaxRows)
-                        } else {
-                            Int.MAX_VALUE
-                        }
-                        SyncedLyricRow(
-                            line = line,
-                            fullscreen = fullscreen,
-                            translationProgress = { translationProgress.value },
-                            translationHeightPx = translationLineHeightsPx.getOrElse(index) { 0 },
-                            words = line.words,
-                            clock = lyricClock,
-                            textWidthPx = rowTextWidthPx,
-                            distance = clampedDistance,
-                            fontScale = fontScale,
-                            hiddenAsFallen = lyricsGravityEnabled && activeIndex >= 0 && index < activeIndex,
-                            onClick = {
-                                if (!line.isCountdown && isLyricRowClickableWithinViewport(
-                                        rowTopY = placedScreenYs.getOrElse(index) { 0f },
-                                        rowHeightPx = measuredHeights.getOrElse(index) { 0 },
-                                        viewportHeightPx = viewportHeightPx,
-                                        bottomInsetPx = bottomInsetPx,
-                                    )
-                                ) {
-                                    isBrowsing = false
-                                    activeIndexWhenLineSelected = activeIndex
-                                    selectedLineAnimationComplete = false
-                                    isFollowingSelectedLine = true
-                                    selectedLineIndex = index
-                                    onSeekInteraction()
-                                    onSeek(line.startMs() ?: ((line.timestampSeconds ?: 0f) * 1_000).toLong())
-                                }
-                            },
-                        )
-                    }
-                },
-            ) { measurables, constraints ->
-                val insetPx = (LyricsContentHorizontalInset - 16.dp).coerceAtLeast(0.dp).roundToPx()
-                val childWidth = (constraints.maxWidth - insetPx * 2).coerceAtLeast(0)
-                val heights = IntArray(measurables.size)
-                val placeables = measurables.mapIndexed { index, measurable ->
-                    measurable.measure(
-                        Constraints(maxWidth = childWidth, minHeight = 0, maxHeight = Constraints.Infinity),
-                    ).also { heights[index] = it.height }
+                    SyncedLyricRow(
+                        line = line,
+                        fullscreen = fullscreen,
+                        translationProgress = { translationProgress.value },
+                        translationHeightPx = translationLineHeightsPx.getOrElse(index) { 0 },
+                        words = line.words,
+                        clock = lyricClock,
+                        textWidthPx = rowTextWidthPx,
+                        distance = clampedDistance,
+                        rowIndex = index,
+                        fontScale = fontScale,
+                        hiddenAsFallen = lyricsGravityEnabled && activeIndex >= 0 && index < activeIndex,
+                        edgeAlpha = { rowEdgeAlphas.getOrNull(index)?.floatValue ?: 1f },
+                        onClick = {
+                            if (!line.isCountdown && isLyricRowClickableWithinViewport(
+                                    rowTopY = placedScreenYs.getOrElse(index) { 0f },
+                                    rowHeightPx = measuredHeights.getOrElse(index) { 0 },
+                                    viewportHeightPx = viewportHeightPx,
+                                    bottomInsetPx = bottomInsetPx,
+                                )
+                            ) {
+                                isBrowsing = false
+                                activeIndexWhenLineSelected = activeIndex
+                                selectedLineAnimationComplete = false
+                                isFollowingSelectedLine = true
+                                selectedLineIndex = index
+                                onSeekInteraction()
+                                onSeek(line.startMs() ?: ((line.timestampSeconds ?: 0f) * 1_000).toLong())
+                            }
+                        },
+                    )
                 }
-                heights.copyInto(measuredHeights, 0, 0, minOf(heights.size, measuredHeights.size))
-                val bottomSpacer = (constraints.maxHeight - rowBottomPaddingPx).coerceAtLeast(0)
-                val maxScroll = (heights.sum() + topInsetPx + bottomSpacer - constraints.maxHeight)
-                    .coerceAtLeast(0).toFloat()
-                val baseScroll = when (scrollMode) {
-                    LyricsScrollMode.Browse -> browseScroll
-                    LyricsScrollMode.Follow -> prefixTop(anchorIndex) - anchorScreenY
-                }.coerceIn(0f, maxScroll)
-                val launchScreenY = transitionLaunchScreenY
-                val chaseElapsedSec = transitionElapsedMs / 1_000f
-                layout(constraints.maxWidth, constraints.maxHeight) {
-                    var top = 0
-                    val visibleTop = -200f
-                    val visibleBottom = constraints.maxHeight + 200f
-                    placeables.forEachIndexed { index, placeable ->
-                        val screenY = if (transitioning && launchScreenY != null) {
-                            val start = launchScreenY.getOrElse(index) { topInsetPx + top - baseScroll }
-                            val distance = (index - transitionIndex).coerceAtLeast(0)
-                            val progress = springStepResponse(
-                                chaseStiffness(transitionStiffness, distance),
-                                chaseElapsedSec,
-                            )
-                            start + (finalScreenY(index) - start) * progress
-                        } else {
-                            topInsetPx + top - baseScroll
-                        }
-                        if (index in placedScreenYs.indices) placedScreenYs[index] = screenY
-                        if (screenY + heights[index] >= visibleTop && screenY <= visibleBottom) {
-                            val x = insetPx + if (lines[index].alignEnd) (childWidth - placeable.width) else 0
-                            placeable.place(x, screenY.roundToInt())
-                        }
-                        top += heights[index]
+            },
+        ) { measurables, constraints ->
+            val insetPx = LyricsContentHorizontalInset.roundToPx()
+            val childWidth = (constraints.maxWidth - insetPx * 2).coerceAtLeast(0)
+            val hOverscanPx = LyricRowHorizontalBleed.roundToPx()
+            val vOverscanPx = LyricRowVerticalOverscan.roundToPx()
+            val heights = IntArray(measurables.size)
+            val placeables = measurables.mapIndexed { index, measurable ->
+                measurable.measure(
+                    Constraints(
+                        maxWidth = (childWidth + hOverscanPx * 2).coerceAtLeast(0),
+                        minHeight = 0,
+                        maxHeight = Constraints.Infinity,
+                    ),
+                ).also { placeable ->
+                    heights[index] = (placeable.height - vOverscanPx * 2).coerceAtLeast(0)
+                }
+            }
+            heights.copyInto(measuredHeights, 0, 0, minOf(heights.size, measuredHeights.size))
+            val bottomSpacer = (constraints.maxHeight - rowBottomPaddingPx).coerceAtLeast(0)
+            val maxScroll = (heights.sum() + topInsetPx + bottomSpacer - constraints.maxHeight)
+                .coerceAtLeast(0).toFloat()
+            val baseScroll = when (scrollMode) {
+                LyricsScrollMode.Browse -> browseScroll
+                LyricsScrollMode.Follow -> prefixTop(anchorIndex) - anchorScreenY
+            }.coerceIn(0f, maxScroll)
+            val launchScreenY = transitionLaunchScreenY
+            val chaseElapsedSec = transitionElapsedMs / 1_000f
+            val focusRowTopMin = focusScreenY(0) * 0.5f
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                var top = 0
+                val visibleTop = -200f
+                val visibleBottom = constraints.maxHeight + 200f
+                placeables.forEachIndexed { index, placeable ->
+                    val screenY = if (transitioning && launchScreenY != null) {
+                        val start = launchScreenY.getOrElse(index) { topInsetPx + top - baseScroll }
+                        val distance = (index - transitionIndex).coerceAtLeast(0)
+                        val progress = springStepResponse(
+                            chaseStiffness(transitionStiffness, distance),
+                            chaseElapsedSec,
+                        )
+                        start + (finalScreenY(index) - start) * progress
+                    } else {
+                        topInsetPx + top - baseScroll
                     }
+                    if (index in placedScreenYs.indices) placedScreenYs[index] = screenY
+                    val edgeAlpha = computeSyncedLyricRowEdgeAlpha(
+                        rowTopY = screenY,
+                        rowHeightPx = heights[index],
+                        viewportHeightPx = constraints.maxHeight,
+                        bottomInsetPx = bottomInsetPx,
+                        edgeRangePx = edgeRangePx,
+                        isFocusedRow = index == activeIndex,
+                        focusRowTopMinPx = focusRowTopMin,
+                    )
+                    if (index in rowEdgeAlphas.indices) {
+                        val edgeState = rowEdgeAlphas[index]
+                        if (abs(edgeState.floatValue - edgeAlpha) > 0.0005f) {
+                            edgeState.floatValue = edgeAlpha
+                        }
+                    }
+                    if (screenY + heights[index] >= visibleTop && screenY <= visibleBottom && edgeAlpha > 0.001f) {
+                        val compactWidth = (placeable.width - hOverscanPx * 2).coerceAtLeast(0)
+                        val x = insetPx + if (lines[index].alignEnd) (childWidth - compactWidth) else 0
+                        placeable.place(x - hOverscanPx, screenY.roundToInt() - vOverscanPx)
+                    }
+                    top += heights[index]
                 }
             }
         }
@@ -861,4 +869,26 @@ private fun SyncedLyricsList(
             LyricsGravityCanvasOverlay(state = gravityBridge)
         }
     }
+}
+
+internal fun computeSyncedLyricRowEdgeAlpha(
+    rowTopY: Float,
+    rowHeightPx: Int,
+    viewportHeightPx: Int,
+    bottomInsetPx: Float,
+    edgeRangePx: Float,
+    isFocusedRow: Boolean,
+    focusRowTopMinPx: Float = 0f,
+): Float {
+    if (viewportHeightPx <= 0) return 1f
+    val range = edgeRangePx.coerceAtLeast(1f)
+    val cutoff = (viewportHeightPx.toFloat() - bottomInsetPx).coerceIn(0f, viewportHeightPx.toFloat())
+    val topAlpha = if (isFocusedRow && rowTopY >= focusRowTopMinPx) {
+        1f
+    } else {
+        smoothStep((rowTopY / range).coerceIn(0f, 1f))
+    }
+    val visibleTail = cutoff - (rowTopY + rowHeightPx * 0.5f)
+    val bottomAlpha = smoothStep((visibleTail / range).coerceIn(0f, 1f))
+    return (topAlpha * bottomAlpha).coerceIn(0f, 1f)
 }

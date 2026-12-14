@@ -4,7 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,7 +29,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -115,9 +113,6 @@ internal val MiniPlayerHeight = 48.dp
 internal val MiniPlayerNavigationGap = 8.dp
 internal val MiniPlayerPillRadius = 24.dp
 internal const val MiniPlayerMorphCrossfadeThreshold = 0.04f
-private val MetadataSwipeMaximum = 40.dp
-private val MetadataSwipeThreshold = 32.dp
-private const val MetadataSwipeVelocityPxPerMs = 1.2f
 
 internal fun miniPlayerMorphAlpha(fullScreenExpansionProgress: Float): Float =
     1f - (fullScreenExpansionProgress / MiniPlayerMorphCrossfadeThreshold).coerceIn(0f, 1f)
@@ -159,10 +154,6 @@ internal fun MiniPlayer(
     val showsPause = playbackState.showsPauseGlyph()
     val canNavigatePrevious = playbackQueue.canNavigatePrevious()
     val canNavigateNext = playbackQueue.canNavigateNext()
-    val latestCanNavigatePrevious by rememberUpdatedState(canNavigatePrevious)
-    val latestCanNavigateNext by rememberUpdatedState(canNavigateNext)
-    val latestOnPreviousClick by rememberUpdatedState(onPreviousClick)
-    val latestOnNextClick by rememberUpdatedState(onNextClick)
     val localArtwork = rememberArtworkThumbnail(item.artworkPath)
     val coverInfo by androidx.compose.runtime.produceState<com.exodidio.tune.netease.NeteaseRepository.PlaybackCoverInfo?>(
         initialValue = null,
@@ -181,7 +172,6 @@ internal fun MiniPlayer(
     val coilArtwork = rememberCoilThumbnail(coverInfo?.url, 200)
     val artwork = localArtwork ?: coilArtwork
     val density = LocalDensity.current
-    val hapticFeedback = LocalHapticFeedback.current
     val configuration = LocalConfiguration.current
     val dragOffset = remember { Animatable(0f) }
     val coroutineScope = rememberCoroutineScope()
@@ -190,16 +180,6 @@ internal fun MiniPlayer(
     val fullScreenCatchUpTravelPx = with(density) { 120.dp.toPx() }
     val maximumOpenPullPx = with(density) { MiniPlayerHeight.toPx() }
     val dismissTargetPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-    val metadataSwipeMaximumPx = with(density) { MetadataSwipeMaximum.toPx() }
-    val metadataSwipeThresholdPx = with(density) { MetadataSwipeThreshold.toPx() }
-    var metadataDragOffset by remember { mutableStateOf(0f) }
-    var isMetadataDragging by remember { mutableStateOf(false) }
-    var metadataDragStartedAtMs by remember { mutableStateOf(0L) }
-    val displayedMetadataDragOffset by animateFloatAsState(
-        targetValue = if (isMetadataDragging) metadataDragOffset else 0f,
-        animationSpec = spring(),
-        label = "mini-player-metadata-swipe",
-    )
     val displayedDragOffset = dragOffset.value
     val upwardPullProgress = (-displayedDragOffset / maximumOpenPullPx).coerceIn(0f, 1f)
     val morphHiddenAlpha = miniPlayerMorphAlpha(fullScreenExpansionProgress)
@@ -479,57 +459,11 @@ internal fun MiniPlayer(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clipToBounds()
-                    .pointerInput(metadataSwipeMaximumPx, metadataSwipeThresholdPx) {
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            // Never carry an in-flight spring animation into the next
-                            // gesture. A cancelled/rapidly repeated swipe must start at
-                            // the resting position, otherwise its direction and distance
-                            // can be calculated from stale offset.
-                            metadataDragOffset = 0f
-                            metadataDragStartedAtMs = android.os.SystemClock.uptimeMillis()
-                            isMetadataDragging = true
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            metadataDragOffset = (metadataDragOffset + dragAmount)
-                                .coerceIn(-metadataSwipeMaximumPx, metadataSwipeMaximumPx)
-                        },
-                        onDragCancel = {
-                            isMetadataDragging = false
-                            metadataDragOffset = 0f
-                        },
-                        onDragEnd = {
-                            val durationMs = (android.os.SystemClock.uptimeMillis() - metadataDragStartedAtMs)
-                                .coerceAtLeast(1L)
-                            val completedDragOffset = metadataDragOffset
-                            val velocityPxPerMs = completedDragOffset / durationMs
-                            val shouldChangeTrack = completedDragOffset.absoluteValue >= metadataSwipeThresholdPx ||
-                                velocityPxPerMs.absoluteValue >= MetadataSwipeVelocityPxPerMs
-                            val swipeDirection = completedDragOffset.compareTo(0f)
-                            isMetadataDragging = false
-                            metadataDragOffset = 0f
-
-                            if (
-                                shouldChangeTrack &&
-                                canDispatchQueueSwipe(
-                                    swipeDirection,
-                                    latestCanNavigatePrevious,
-                                    latestCanNavigateNext,
-                                )
-                            ) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                                if (swipeDirection < 0) latestOnNextClick() else latestOnPreviousClick()
-                            }
-                        },
-                    )
-                },
+                    .clipToBounds(),
             ) {
                 AnimatedContent(
                     targetState = item,
                     contentKey = { "${it.trackId}:${it.title}:${it.artist}" },
-                    modifier = Modifier.offset { IntOffset(displayedMetadataDragOffset.roundToInt(), 0) },
                     transitionSpec = {
                         if (reduceMotion) {
                             EnterTransition.None togetherWith ExitTransition.None

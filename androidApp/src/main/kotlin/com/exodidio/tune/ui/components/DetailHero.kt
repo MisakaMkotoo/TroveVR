@@ -238,6 +238,8 @@ fun DetailHero(
     val cardInspectHost = LocalCardInspectHost.current
     val inspectOwnerId = remember { Any() }
     var artworkBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var remoteArtworkReady by remember(artworkUrl, identity) { mutableStateOf(false) }
+    val hasDisplayedArtwork = artworkContent != null || bitmap != null || previousBitmap != null || remoteArtworkReady
     val canInspect = enableCardInspect &&
         showArtwork &&
         artworkShape == DetailHeroArtworkShape.Square &&
@@ -246,9 +248,10 @@ fun DetailHero(
     val isThisCardLifted = cardInspectHost != null &&
         cardInspectHost.activeOwnerId === inspectOwnerId &&
         cardInspectHost.liftProgress > 0.01f
+    val coverLiftEnabled = showArtwork && !isThisCardLifted && hasDisplayedArtwork
     val coverLiftState = rememberSpatialLiftState(
         spec = SpatialLiftDefaults.Cover,
-        enabled = showArtwork && !isThisCardLifted,
+        enabled = coverLiftEnabled,
     )
     val extractedDominant = rememberArtworkDominantColor(artworkPath = artworkPath, artworkUrl = artworkUrl)
     val inspectDominant = extractedDominant ?: colors.playerBackdrop
@@ -318,7 +321,7 @@ fun DetailHero(
                         .spatialLift(
                             state = coverLiftState,
                             shape = artworkClip,
-                            enabled = !isThisCardLifted,
+                            enabled = coverLiftEnabled,
                             observePointerPress = true,
                         )
                         .graphicsLayer {
@@ -339,24 +342,25 @@ fun DetailHero(
                             contentScale = ContentScale.Crop,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer {
-                                alpha = if (artworkContent != null) 1f else coverFade.value.coerceIn(0f, 1f)
-                            },
-                    ) {
-                        when {
-                            artworkContent != null -> artworkContent()
-                            bitmap != null -> Image(bitmap = bitmap, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-                            !artworkUrl.isNullOrBlank() -> TuneRemoteImage(
-                                url = artworkUrl,
-                                sizePx = 600,
-                                modifier = Modifier.matchParentSize(),
-                                fallback = { MaterialSymbol(fallbackSymbol, null, size = 44.dp, tint = colors.textMuted) },
-                            )
-                            else -> MaterialSymbol(fallbackSymbol, null, size = 44.dp, tint = colors.textMuted)
-                        }
+                    val activeFadeAlpha = if (artworkContent != null) 1f else coverFade.value.coerceIn(0f, 1f)
+                    when {
+                        artworkContent != null -> artworkContent()
+                        bitmap != null -> Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            modifier = Modifier.matchParentSize(),
+                            contentScale = ContentScale.Crop,
+                            alpha = activeFadeAlpha,
+                        )
+                        !artworkUrl.isNullOrBlank() -> TuneRemoteImage(
+                            url = artworkUrl,
+                            sizePx = 600,
+                            modifier = Modifier.matchParentSize(),
+                            alpha = activeFadeAlpha,
+                            onSuccess = { remoteArtworkReady = true },
+                            fallback = { MaterialSymbol(fallbackSymbol, null, size = 44.dp, tint = colors.textMuted) },
+                        )
+                        else -> MaterialSymbol(fallbackSymbol, null, size = 44.dp, tint = colors.textMuted)
                     }
                 }
             }

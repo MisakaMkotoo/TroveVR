@@ -97,12 +97,20 @@ import com.exodidio.tune.ui.navigation.NavPillMotionHost
 import com.exodidio.tune.ui.navigation.NeteaseSessionExpiredBannerOverlay
 import com.exodidio.tune.ui.navigation.OuterPillRadius
 import com.exodidio.tune.ui.navigation.PageEntryOwners
+import com.exodidio.tune.ui.navigation.PlayerMoreActionsAugmentPanel
 import com.exodidio.tune.ui.navigation.TerminalPlayerScreen
+import com.exodidio.tune.ui.navigation.fullScreenItemOrNull
 import com.exodidio.tune.ui.navigation.showsMiniPlayer
 import com.exodidio.tune.ui.screens.CreatePlaylistBottomSheet
 import com.exodidio.tune.ui.screens.isFavoriteOf
 import com.exodidio.tune.ui.theme.LocalSpatialGlassActive
 import com.exodidio.tune.ui.theme.LocalTuneColors
+import com.exodidio.tune.ui.vr.ImmersiveVrStageId
+import com.exodidio.tune.ui.vr.MainWindowContainerId
+import com.pico.spatial.ui.platform.containers.OpenStageResult
+import com.pico.spatial.ui.platform.containers.StageStyle
+import com.pico.spatial.ui.platform.containers.minimizeWindowContainer
+import com.pico.spatial.ui.platform.containers.openStage
 import com.exodidio.tune.ui.theme.TuneColors
 import com.exodidio.tune.ui.theme.TuneTheme
 import com.exodidio.tune.ui.theme.adaptiveTuneColors
@@ -378,6 +386,7 @@ internal fun App(
                 val showsMiniPlayer = playbackState.showsMiniPlayer()
                 var isFullScreenPlayerVisible by rememberSaveable { mutableStateOf(false) }
                 var isFullScreenPlayerFocused by rememberSaveable { mutableStateOf(false) }
+                var isPlayerMoreMenuOpen by rememberSaveable { mutableStateOf(false) }
                 var pendingAutoOpenPlayer by remember { mutableStateOf(false) }
                 var miniPlayerBounds by remember { mutableStateOf(MiniPlayerTransitionBounds()) }
                 var trackContextSheet by remember { mutableStateOf<TrackContextBottomSheetRequest?>(null) }
@@ -392,11 +401,13 @@ internal fun App(
                     isFullScreenPlayerVisible = visible
                     if (!visible) {
                         isFullScreenPlayerFocused = false
+                        isPlayerMoreMenuOpen = false
                         playerTrackContextSheet = null
                         playerCreatePlaylistForTracks = null
                     }
                 }
                 fun closeFullScreenPlayerThen(action: () -> Unit) {
+                    isPlayerMoreMenuOpen = false
                     playerTrackContextSheet = null
                     playerCreatePlaylistForTracks = null
                     if (isFullScreenPlayerFocused) {
@@ -585,6 +596,18 @@ internal fun App(
                                         miniPlayerBounds = miniPlayerBounds,
                                         focusedMode = focusedMode,
                                         onToggleFocus = onToggleFocus,
+                                        onOpenMoreActions = { isPlayerMoreMenuOpen = !isPlayerMoreMenuOpen },
+                                        onEnterVrMode = {
+                                            coroutineScope.launch {
+                                                val result = context.openStage(
+                                                    id = ImmersiveVrStageId,
+                                                    style = StageStyle.Full,
+                                                )
+                                                if (result == OpenStageResult.Allowed) {
+                                                    context.minimizeWindowContainer(MainWindowContainerId)
+                                                }
+                                            }
+                                        },
                                         hazeState = hazeState,
                                     )
                                     AppTrackContextSheetHost(
@@ -1224,12 +1247,124 @@ internal fun App(
                             )
                         }
                     }
+                    val playerMoreMenuItem = playbackState.fullScreenItemOrNull()
+                    if (
+                        showsMiniPlayer &&
+                        isFullScreenPlayerVisible &&
+                        !isBatchChromeActive &&
+                        isPlayerMoreMenuOpen &&
+                        playerMoreMenuItem != null
+                    ) {
+                        val isRightOfSidecar = !isFullScreenPlayerFocused
+                        Augment(
+                            anchor = NormalizedPoint3D.TopRightFront,
+                            alignment = AugmentContentAlignment.TopLeft,
+                            offset = if (isRightOfSidecar) {
+                                DpOffset3D(x = 432.dp, y = 0.dp, z = 114.dp)
+                            } else {
+                                DpOffset3D(x = 24.dp, y = 0.dp, z = 12.dp)
+                            },
+                            rotation3D = Rotation3D(
+                                degree = if (isRightOfSidecar) 24f else 14f,
+                                axis = -RotationAxis3D.Y,
+                                pivot = NormalizedPoint3D.Left,
+                            ),
+                            windowSizeBehaviors = WindowSizeBehaviors.MatchContainerHeight,
+                            enableMaterialBackground = false,
+                            cornerRadius = 28.dp,
+                            focusable = true,
+                        ) {
+                            CompositionLocalProvider(
+                                LocalTuneColors provides baseTuneColors,
+                                LocalSpatialGlassActive provides false,
+                                LocalGlassAppearanceColor provides baseTuneColors.background,
+                                LocalIconStyle provides uiState.iconStyle,
+                                LocalFeaturedCardStyle provides uiState.featuredCardStyle,
+                                LocalControlStyle provides ControlStyle.Frosted,
+                                LocalLiquidGlassBlurDp provides uiState.liquidGlassBlurDp,
+                                LocalReduceMotion provides reduceMotion,
+                                LocalTuneBackdrop provides null,
+                                LocalSpatialLiftEnabled provides true,
+                                LocalMoodRadioMenuActions provides com.exodidio.tune.ui.components.MoodRadioMenuActions(
+                                    playback.moodRadioEligibleTrackIds,
+                                    playback.onStartMoodRadio,
+                                ),
+                                LocalSimilarSongsMenuActions provides com.exodidio.tune.ui.components.SimilarSongsMenuActions(
+                                    available = true,
+                                    isAvailable = { trackId -> NeteaseRepository.songIdForTrack(trackId) != null },
+                                    onOpen = { trackId ->
+                                        isPlayerMoreMenuOpen = false
+                                        closeFullScreenPlayerThen {
+                                            onIntent(AppIntent.OpenSimilarSongs(trackId, returnToPlayer = true))
+                                        }
+                                    },
+                                ),
+                                LocalNeteaseEntityMenuActions provides com.exodidio.tune.ui.components.NeteaseEntityMenuActions(
+                                    onOpenArtist = { artistId, name ->
+                                        isPlayerMoreMenuOpen = false
+                                        closeFullScreenPlayerThen {
+                                            onIntent(AppIntent.OpenNeteaseArtist(artistId, name, returnToPlayer = true))
+                                        }
+                                    },
+                                    onOpenAlbum = { albumId, name, coverUrl ->
+                                        isPlayerMoreMenuOpen = false
+                                        closeFullScreenPlayerThen {
+                                            onIntent(AppIntent.OpenNeteaseAlbum(albumId, name, coverUrl.orEmpty(), returnToPlayer = true))
+                                        }
+                                    },
+                                ),
+                                LocalLyricsMenuActions provides playback.lyricsMenu,
+                            ) {
+                                PlayerMoreActionsAugmentPanel(
+                                    item = playerMoreMenuItem,
+                                    contextTrack = currentPlayingTrack,
+                                    lyrics = playback.lyrics,
+                                    playbackSpeed = playback.playbackSpeed,
+                                    abLoopState = playback.abLoopState,
+                                    sleepTimerState = playback.sleepTimerState,
+                                    moodRadioEligibleTrackIds = playback.moodRadioEligibleTrackIds,
+                                    onSpeedSelected = playback.onPlaybackSpeedSelected,
+                                    onSetAbLoopPointA = playback.onSetAbLoopPointA,
+                                    onSetAbLoopPointB = playback.onSetAbLoopPointB,
+                                    onFineTuneAbLoop = playback.onFineTuneAbLoop,
+                                    onClearAbLoop = playback.onClearAbLoop,
+                                    onSleepTimerMinutes = playback.onSleepTimerMinutes,
+                                    onSleepTimerAfterTrack = playback.onSleepTimerAfterTrack,
+                                    onCancelSleepTimer = playback.onCancelSleepTimer,
+                                    onExportLrc = playback.onExportLrc,
+                                    onStartMoodRadio = playback.onStartMoodRadio,
+                                    onTrackGoToAlbum = { albumId ->
+                                        isPlayerMoreMenuOpen = false
+                                        closeFullScreenPlayerThen {
+                                            onIntent(AppIntent.OpenAlbumDetails(albumId, returnToPlayer = true))
+                                        }
+                                    },
+                                    onTrackGoToArtist = { artistId ->
+                                        isPlayerMoreMenuOpen = false
+                                        closeFullScreenPlayerThen {
+                                            onIntent(AppIntent.OpenArtistDetails(artistId, returnToPlayer = true))
+                                        }
+                                    },
+                                    onTrackContextBottomSheet = { request ->
+                                        isPlayerMoreMenuOpen = false
+                                        playerTrackContextSheet = request
+                                    },
+                                    onCloseFullscreenThen = ::closeFullScreenPlayerThen,
+                                    onDismiss = { isPlayerMoreMenuOpen = false },
+                                    modifier = Modifier.width(440.dp).fillMaxHeight(),
+                                )
+                            }
+                        }
+                    }
                 BackHandler(enabled = isFullScreenPlayerVisible) {
                     if (isFullScreenPlayerFocused) {
                         isFullScreenPlayerFocused = false
                     } else {
                         setFullScreenPlayerVisible(false)
                     }
+                }
+                BackHandler(enabled = isPlayerMoreMenuOpen) {
+                    isPlayerMoreMenuOpen = false
                 }
             }
         }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.remember
@@ -55,7 +56,15 @@ import com.exodidio.tune.player.PlaybackQueueSnapshot
 import com.exodidio.tune.player.RepeatMode
 import com.exodidio.tune.player.computeVinylWearProgress
 import com.exodidio.tune.sync.LibraryTrack
+import com.exodidio.tune.ui.components.SpatialLiftDefaults
 import com.exodidio.tune.ui.components.TrackContextBottomSheetRequest
+import com.exodidio.tune.ui.components.rememberSpatialLiftState
+import com.exodidio.tune.ui.components.spatialLiftLayer
+import com.exodidio.tune.ui.components.spatialLiftShadow
+import com.exodidio.tune.ui.components.spatialLiftTarget
+import com.exodidio.tune.ui.components.spatialLiftZIndex
+import com.exodidio.tune.ui.components.spatialLiftZOffset
+import com.pico.spatial.ui.foundation.layout.zOffset
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.abs
 
@@ -198,6 +207,7 @@ internal fun FullScreenPlayerTopStage(
         onNext = onNext,
         canNavigatePrevious = canNavigatePrevious,
         canNavigateNext = canNavigateNext,
+        enabled = false,
     ) {
         Box(
             modifier = Modifier
@@ -243,10 +253,18 @@ internal fun FullScreenPlayerTopStage(
             } else {
                 artworkCornerRadius
             }
+            val coverShape = RoundedCornerShape(displayedArtworkCornerRadius)
+            val coverLiftEnabled = p >= 0.99f && !shouldFlyArtwork && cardInspectLiftProgress <= 0.01f
+            val coverLiftState = rememberSpatialLiftState(
+                spec = SpatialLiftDefaults.Cover,
+                enabled = coverLiftEnabled,
+            )
             Box(
                 modifier = Modifier
                     .size(artworkSize)
                     .offset(x = artworkHorizontalOffset)
+                    .spatialLiftZIndex(coverLiftState)
+                    .spatialLiftTarget(coverLiftState, enabled = coverLiftEnabled, observePointerPress = false)
                     .onGloballyPositioned { coords ->
                         val rect = coords.boundsInRoot()
                         if (rect.width > 0f && rect.height > 0f) {
@@ -269,60 +287,10 @@ internal fun FullScreenPlayerTopStage(
                         }
                     },
             ) {
-                FullScreenPlayerArtwork(
-                    artwork = coverArtwork,
-                    outgoingArtwork = outgoingArtwork,
-                    incomingArtwork = incomingArtwork,
-                    crossfadeProgress = crossfadeProgress,
-                    isArtworkCrossfading = isArtworkCrossfading,
-                    fullscreen = fullscreenArtworkEnabled,
-                    swap = artworkSwap,
-                    cornerRadius = displayedArtworkCornerRadius,
-                    vinylRingWearEnabled = funFeatures.vinylRingWear,
-                    vinylWearProgress = computeVinylWearProgress(currentTrackPlayCount),
-                    gyroSheenEnabled = funFeatures.gyroSheenAndKnobDetent,
-                    isCompactPanelOpen = isPanelOpen || lyricsView,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .semantics { testTag = FullScreenPlayerArtworkTestTag }
-                        .then(
-                            if (isPanelOpen) {
-                                Modifier.clickable(
-                                    onClick = { onSelectedPanelChanged(null) },
-                                    role = Role.Button,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                )
-                            } else {
-                                Modifier
-                                    .artworkCardInspectGesture(
-                                        enabled = cardInspectEnabled,
-                                        trackKey = item.trackId,
-                                        onInspectStart = { onCardInspectActiveChanged(true) },
-                                        onInspectDragDelta = onCardInspectDragDeltaChanged,
-                                        onInspectEnd = {
-                                            onCardInspectActiveChanged(false)
-                                            onCardInspectDragDeltaChanged(Offset.Zero)
-                                        },
-                                    )
-                                    .pointerInput(item.trackId, isPreparing) {
-                                        if (isPreparing) return@pointerInput
-                                        detectTapGestures(
-                                            onDoubleTap = { tapOffset ->
-                                                val dur = latestDurationMs.value
-                                                if (dur <= 0L) return@detectTapGestures
-                                                val isForward = tapOffset.x >= size.width / 2f
-                                                val targetMs = (displayedPositionMs.longValue + if (isForward) 10_000L else -10_000L)
-                                                    .coerceIn(0L, dur)
-                                                onLyricsSeekRequested(targetMs)
-                                                latestOnSeek.value(targetMs)
-                                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                onDoubleTapSeekFeedback(isForward to System.nanoTime())
-                                            },
-                                        )
-                                    }
-                            },
-                        )
+                        .zOffset { if (shouldFlyArtwork || p < 0.99f) 0f else coverLiftState.liftZPx(this) }
                         .graphicsLayer {
                             alpha = if (cardInspectLiftProgress > 0.01f) 0f else 1f
                             translationX = flightTx
@@ -330,17 +298,82 @@ internal fun FullScreenPlayerTopStage(
                             scaleX = effectiveArtworkScale * flightScale
                             scaleY = effectiveArtworkScale * flightScale
                             transformOrigin = TransformOrigin(effectiveTransformOrigin, effectiveTransformOrigin)
-                        },
-                )
+                        }
+                        .spatialLiftShadow(coverLiftState, coverShape)
+                        .spatialLiftLayer(coverLiftState, coverShape, applyZOffset = false),
+                ) {
+                    FullScreenPlayerArtwork(
+                        artwork = coverArtwork,
+                        outgoingArtwork = outgoingArtwork,
+                        incomingArtwork = incomingArtwork,
+                        crossfadeProgress = crossfadeProgress,
+                        isArtworkCrossfading = isArtworkCrossfading,
+                        fullscreen = fullscreenArtworkEnabled,
+                        swap = artworkSwap,
+                        cornerRadius = displayedArtworkCornerRadius,
+                        vinylRingWearEnabled = funFeatures.vinylRingWear,
+                        vinylWearProgress = computeVinylWearProgress(currentTrackPlayCount),
+                        gyroSheenEnabled = funFeatures.gyroSheenAndKnobDetent,
+                        isCompactPanelOpen = isPanelOpen || lyricsView,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .semantics { testTag = FullScreenPlayerArtworkTestTag }
+                            .then(
+                                if (isPanelOpen) {
+                                    Modifier.clickable(
+                                        onClick = { onSelectedPanelChanged(null) },
+                                        role = Role.Button,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    )
+                                } else {
+                                    Modifier
+                                        .artworkCardInspectGesture(
+                                            enabled = cardInspectEnabled,
+                                            trackKey = item.trackId,
+                                            onInspectStart = { onCardInspectActiveChanged(true) },
+                                            onInspectDragDelta = onCardInspectDragDeltaChanged,
+                                            onInspectEnd = {
+                                                onCardInspectActiveChanged(false)
+                                                onCardInspectDragDeltaChanged(Offset.Zero)
+                                            },
+                                        )
+                                        .pointerInput(item.trackId, isPreparing) {
+                                            if (isPreparing) return@pointerInput
+                                            detectTapGestures(
+                                                onDoubleTap = { tapOffset ->
+                                                    val dur = latestDurationMs.value
+                                                    if (dur <= 0L) return@detectTapGestures
+                                                    val isForward = tapOffset.x >= size.width / 2f
+                                                    val targetMs = (displayedPositionMs.longValue + if (isForward) 10_000L else -10_000L)
+                                                        .coerceIn(0L, dur)
+                                                    onLyricsSeekRequested(targetMs)
+                                                    latestOnSeek.value(targetMs)
+                                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                    onDoubleTapSeekFeedback(isForward to System.nanoTime())
+                                                },
+                                            )
+                                        }
+                                },
+                            ),
+                    )
+                }
                 if (!isPanelOpen) {
-                    DoubleTapSeekFeedbackBadge(feedback = doubleTapSeekFeedback)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zOffset { if (shouldFlyArtwork || p < 0.99f) 0f else coverLiftState.liftZPx(this) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DoubleTapSeekFeedbackBadge(feedback = doubleTapSeekFeedback)
+                    }
                 }
             }
             AnimatedVisibility(
                 visible = !isPanelOpen,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 15.dp)
+                    .padding(horizontal = 20.dp)
                     .offset(y = expandedArtworkSize + FullScreenArtworkMetadataGap)
                     .alpha(contentRevealAlpha),
                 enter = fadeIn(tween(160)) + slideInVertically(tween(160)) { 10 },

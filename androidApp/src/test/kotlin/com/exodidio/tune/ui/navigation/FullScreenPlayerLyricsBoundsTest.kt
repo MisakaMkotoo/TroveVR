@@ -126,4 +126,47 @@ class FullScreenPlayerLyricsBoundsTest {
         assertTrue(mid > 0f && mid < 1f)
         assertEquals(1f, wordKaraokeLiftFactor(positionMs = 1_600L, startMs = 1_000L, durationMs = 200L), 0.0001f)
     }
+
+    @Test
+    fun `synced lyric edge alpha hides rows past top and bottom cutoff while keeping focus bright`() {
+        assertEquals(
+            1f,
+            computeSyncedLyricRowEdgeAlpha(
+                rowTopY = 56f,
+                rowHeightPx = 60,
+                viewportHeightPx = 900,
+                bottomInsetPx = 0f,
+                edgeRangePx = 100f,
+                isFocusedRow = true,
+                focusRowTopMinPx = 30f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            computeSyncedLyricRowEdgeAlpha(
+                rowTopY = -4f,
+                rowHeightPx = 60,
+                viewportHeightPx = 900,
+                bottomInsetPx = 0f,
+                edgeRangePx = 100f,
+                isFocusedRow = false,
+                focusRowTopMinPx = 30f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            computeSyncedLyricRowEdgeAlpha(
+                rowTopY = 670f,
+                rowHeightPx = 60,
+                viewportHeightPx = 900,
+                bottomInsetPx = 200f,
+                edgeRangePx = 100f,
+                isFocusedRow = false,
+                focusRowTopMinPx = 30f,
+            ),
+            0.001f,
+        )
+    }
 }

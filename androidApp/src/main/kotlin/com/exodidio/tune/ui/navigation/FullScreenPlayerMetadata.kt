@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.stringResource
@@ -44,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -61,10 +61,17 @@ import com.exodidio.tune.ui.components.TunePillButton
 import com.exodidio.tune.ui.components.TunePillButtonVariant
 import com.exodidio.tune.ui.components.MaterialSymbol
 import com.exodidio.tune.ui.components.MaterialSymbols
+import com.exodidio.tune.ui.components.SpatialLiftDefaults
 import com.exodidio.tune.ui.components.TrackContextBottomSheetRequest
 import com.exodidio.tune.ui.components.TrackContextMenu
 import com.exodidio.tune.ui.components.TrackContextMenuActions
 import com.exodidio.tune.ui.components.TrackInfoValue
+import com.exodidio.tune.ui.components.rememberSpatialLiftState
+import com.exodidio.tune.ui.components.spatialLiftLayer
+import com.exodidio.tune.ui.components.spatialLiftShadow
+import com.exodidio.tune.ui.components.spatialLiftTarget
+import com.exodidio.tune.ui.components.spatialLiftZIndex
+import com.exodidio.tune.ui.components.spatialLiftZOffset
 import com.exodidio.tune.ui.theme.LocalTuneColors
 
 internal const val FullScreenPlayerMetadataSwipeTestTag = "full_screen_player_metadata_swipe_target"
@@ -170,11 +177,13 @@ private fun FullScreenPlayerMetadata(
     val neteaseLikeLabel = stringResource(R.string.player_netease_like)
     val moreLabel = stringResource(R.string.player_more)
     Row(
-        modifier = if (compact) Modifier.fillMaxWidth().padding(end = 12.dp) else Modifier.fillMaxWidth(),
+        modifier = if (compact) Modifier.fillMaxWidth().padding(end = 16.dp) else Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).clipToBounds().graphicsLayer { translationX = displayedHorizontalSwipeOffset }
-            .semantics { testTag = FullScreenPlayerMetadataSwipeTestTag }) {
+        Column(
+            Modifier.weight(1f).graphicsLayer { translationX = displayedHorizontalSwipeOffset }
+                .semantics { testTag = FullScreenPlayerMetadataSwipeTestTag },
+        ) {
             TuneMarqueeText(
                 item.title,
                 colors.onPrimary,
@@ -193,71 +202,93 @@ private fun FullScreenPlayerMetadata(
         val buttonSize = if (compact) 36.dp else 44.dp
         val iconSize = if (compact) 20.dp else 24.dp
         val heartSize = if (compact) 21.dp else 25.dp
-        Box(
-            modifier = Modifier
-                .size(buttonSize)
-                .graphicsLayer { scaleX = libraryScale.value; scaleY = libraryScale.value }
-                .semantics { contentDescription = libraryLabel }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                ) {
-                    if (!isFavorite) hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onFavoriteToggle(item.trackId, !isFavorite)
-                },
-            contentAlignment = Alignment.Center,
+        PlayerMetadataFloatingButton(
+            size = buttonSize,
+            contentDescription = libraryLabel,
+            onClick = {
+                if (!isFavorite) hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                onFavoriteToggle(item.trackId, !isFavorite)
+            },
         ) {
             MaterialSymbol(
                 symbol = MaterialSymbols.Library,
                 tint = colors.onPrimary,
                 size = iconSize,
                 filled = isFavorite,
+                modifier = Modifier.graphicsLayer { scaleX = libraryScale.value; scaleY = libraryScale.value },
             )
         }
         if (isNeteaseTrack) {
             Spacer(Modifier.width(2.dp))
-            Box(
-                modifier = Modifier
-                    .size(buttonSize)
-                    .graphicsLayer { scaleX = neteaseLikeScale.value; scaleY = neteaseLikeScale.value }
-                    .semantics { contentDescription = neteaseLikeLabel }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                    ) {
-                        if (!isNeteaseLiked) hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onNeteaseLikeToggle(item.trackId, !isNeteaseLiked)
-                    },
-                contentAlignment = Alignment.Center,
+            PlayerMetadataFloatingButton(
+                size = buttonSize,
+                contentDescription = neteaseLikeLabel,
+                onClick = {
+                    if (!isNeteaseLiked) hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onNeteaseLikeToggle(item.trackId, !isNeteaseLiked)
+                },
             ) {
                 MaterialSymbol(
                     symbol = MaterialSymbols.Favorite,
                     tint = if (isNeteaseLiked) androidx.compose.ui.graphics.Color(0xFFFF3B5C) else colors.onPrimary,
                     size = heartSize,
                     filled = isNeteaseLiked,
+                    modifier = Modifier.graphicsLayer { scaleX = neteaseLikeScale.value; scaleY = neteaseLikeScale.value },
                 )
             }
         }
         Spacer(Modifier.width(2.dp))
-        Box(
-            modifier = Modifier
-                .size(buttonSize)
-                .semantics { contentDescription = moreLabel }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onMoreClick,
-                ),
-            contentAlignment = Alignment.Center,
+        PlayerMetadataFloatingButton(
+            size = buttonSize,
+            contentDescription = moreLabel,
+            onClick = onMoreClick,
         ) {
             MaterialSymbol(
                 symbol = MaterialSymbols.MoreVert,
                 tint = colors.onPrimary,
                 size = iconSize,
             )
+        }
+    }
+}
+
+@Composable
+private fun PlayerMetadataFloatingButton(
+    size: Dp,
+    contentDescription: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val liftState = rememberSpatialLiftState(
+        spec = SpatialLiftDefaults.PlayerFloatingButton,
+        enabled = true,
+        interactionSource = interactionSource,
+    )
+    // Keep outer hover/Z container larger than the visual circle so scale & Z-lift halos are never clipped.
+    Box(
+        modifier = Modifier
+            .size(size + 12.dp)
+            .spatialLiftZIndex(liftState)
+            .spatialLiftTarget(liftState, enabled = true)
+            .spatialLiftZOffset(liftState)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .spatialLiftShadow(liftState, CircleShape)
+                .spatialLiftLayer(liftState, CircleShape, drawLiftedSurface = true, applyZOffset = false),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
         }
     }
 }

@@ -205,6 +205,9 @@
     <string name="player_close">Close player</string>
     <string name="player_focus_expand">Focus player over main window</string>
     <string name="player_focus_dock_side">Return player to side window</string>
+    <string name="enter_immersive_vr">Enter immersive VR mode</string>
+    <string name="exit_immersive_vr">Exit VR</string>
+    <string name="player_translate_lyrics">Toggle lyrics translation</string>
     <string name="player_seek">Playback position</string>
     <string name="player_volume">Music volume</string>
     <string name="player_heart">Favorite</string>

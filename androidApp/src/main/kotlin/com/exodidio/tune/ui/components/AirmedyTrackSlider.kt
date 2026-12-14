@@ -102,6 +102,7 @@ fun TuneTrackSlider(
     knobDetentAndInertia: Boolean = false,
     onScrubVelocityChange: ((active: Boolean, normalizedVelocity: Float) -> Unit)? = null,
     isBuffering: Boolean = false,
+    spatialLiftEnabled: Boolean = false,
 ) {
     val colors = LocalTuneColors.current
     val reduceMotion = LocalReduceMotion.current
@@ -156,6 +157,15 @@ fun TuneTrackSlider(
         label = "tune-track-slider-fill-colour",
     )
     val resolvedHighlightColor = highlightColor ?: colors.primary
+    val liftState = if (spatialLiftEnabled) {
+        rememberSpatialLiftState(
+            spec = SpatialLiftDefaults.Slider,
+            enabled = enabled,
+            isPressedOverride = isInteracting,
+        )
+    } else {
+        null
+    }
     // The pointer-input coroutine is intentionally not restarted when a new
     // track changes only the callback's captured duration. Always dispatch to
     // the most recent lambdas instead.
@@ -197,7 +207,16 @@ fun TuneTrackSlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(56.dp)
+            .then(
+                if (liftState != null) {
+                    Modifier
+                        .spatialLiftZIndex(liftState)
+                        .spatialLiftTarget(liftState, enabled = enabled, observePointerPress = false)
+                } else {
+                    Modifier
+                },
+            )
             .onSizeChanged { trackWidthPx = it.width }
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(safeValue, valueRange, 0)
@@ -379,11 +398,28 @@ fun TuneTrackSlider(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 6.dp)
                 .height(animatedTrackHeight)
+                .then(
+                    if (liftState != null) {
+                        Modifier.spatialLiftZOffset(liftState)
+                    } else {
+                        Modifier
+                    },
+                )
                 .graphicsLayer {
                     scaleX = animatedTrackScaleX
                     scaleY = animatedTrackScaleY
                 }
+                .then(
+                    if (liftState != null) {
+                        Modifier
+                            .spatialLiftShadow(liftState, CircleShape)
+                            .spatialLiftLayer(liftState, CircleShape, applyZOffset = false)
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(CircleShape)
                 .background(inactiveTrackColor ?: colors.sliderInactive)
                 .testTag(TuneTrackSliderTrackTestTag),
@@ -412,7 +448,7 @@ fun TuneTrackSlider(
             }
         }
         if (scrubTooltipText != null) {
-            val tooltipOffsetYPx = with(LocalDensity.current) { (-20).dp.roundToPx() }
+            val tooltipOffsetYPx = with(LocalDensity.current) { (-22).dp.roundToPx() }
             val tooltipOffsetXPx = if (trackWidthPx > 0 && tooltipWidthPx > 0) {
                 ((trackWidthPx * fraction) - tooltipWidthPx / 2f)
                     .roundToInt()
@@ -426,6 +462,7 @@ fun TuneTrackSlider(
                 exit = fadeOut(tween(150)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .then(if (liftState != null) Modifier.spatialLiftZOffset(liftState) else Modifier)
                     .offset { IntOffset(tooltipOffsetXPx, tooltipOffsetYPx) },
             ) {
                 val shape = RoundedCornerShape(10.dp)

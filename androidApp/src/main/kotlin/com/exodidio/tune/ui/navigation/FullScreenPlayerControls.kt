@@ -296,6 +296,7 @@ internal fun FullScreenPlayerControls(
                     knobDetentAndInertia = knobDetentAndInertia,
                     onScrubVelocityChange = onScrubVelocityChange,
                     isBuffering = isBuffering,
+                    spatialLiftEnabled = true,
                     modifier = Modifier.semantics { contentDescription = seekLabel },
                 )
                 Box(Modifier.fillMaxWidth()) {

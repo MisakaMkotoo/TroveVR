@@ -182,6 +182,21 @@ internal object SpatialLiftDefaults {
         liftedBorderAlpha = 0.16f,
     )
 
+    val Slider = SpatialLiftSpec(
+        restElevation = 10.dp,
+        hoverElevation = 20.dp,
+        pressedElevation = 22.dp,
+        enterDebounceMs = 12L,
+        shadowBlur = 8.dp,
+        restShadowAlpha = 0.04f,
+        shadowMaxAlpha = 0.12f,
+        shadowSpread = 2.dp,
+        shadowOffsetY = 2.dp,
+        liftedSurfaceAlpha = 0f,
+        restBorderAlpha = 0.06f,
+        liftedBorderAlpha = 0.14f,
+    )
+
     val RowAction: SpatialLiftSpec
         get() = TrackRow
 

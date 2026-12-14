@@ -1136,10 +1136,11 @@ internal fun MineArtistsContent(
                         onDismiss = { if (contextArtistId == artist.id) contextArtistId = null },
                         onOpen = { onOpenArtist(artist) },
                     ) {
+                        var artistAvatarReady by remember(artist.coverUrl) { mutableStateOf(false) }
                         val artistInteraction = remember { MutableInteractionSource() }
                         val artistLiftState = rememberSpatialLiftState(
                             spec = SpatialLiftDefaults.ListRow,
-                            enabled = true,
+                            enabled = artistAvatarReady || artist.coverUrl.isBlank(),
                             interactionSource = artistInteraction,
                         )
                         Box(
@@ -1151,7 +1152,7 @@ internal fun MineArtistsContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .spatialLiftTarget(artistLiftState, enabled = true)
+                                .spatialLiftTarget(artistLiftState, enabled = artistAvatarReady || artist.coverUrl.isBlank())
                                 .spatialLiftShadow(artistLiftState, SpatialLiftDefaults.ListRowShape)
                                 .spatialLiftLayer(artistLiftState, SpatialLiftDefaults.ListRowShape, drawLiftedSurface = true)
                                 .clip(SpatialLiftDefaults.ListRowShape)
@@ -1168,6 +1169,7 @@ internal fun MineArtistsContent(
                             TuneRemoteImage(
                                 url = artist.coverUrl,
                                 sizePx = 300,
+                                onSuccess = { artistAvatarReady = true },
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)

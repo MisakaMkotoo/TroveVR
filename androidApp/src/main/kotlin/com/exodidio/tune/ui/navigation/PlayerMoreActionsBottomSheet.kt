@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -51,6 +52,7 @@ import com.exodidio.tune.ui.components.LyricsControlSection
 import com.exodidio.tune.ui.components.MaterialSymbols
 import com.exodidio.tune.ui.components.TrackContextBottomSheetRequest
 import com.exodidio.tune.ui.components.TuneBottomSheet
+import com.exodidio.tune.ui.components.TuneGlassIconButton
 import com.exodidio.tune.ui.components.trackContextArtists
 import com.exodidio.tune.ui.theme.LocalTuneColors
 import java.util.Locale
@@ -81,15 +83,6 @@ internal fun PlayerMoreActionsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalTuneColors.current
-    val context = LocalContext.current
-    val offsets by LyricOffsetStore.offsets.collectAsStateWithLifecycle()
-    val currentOffsetMs = offsets[item.trackId] ?: 0L
-    var showCustomSleep by remember { mutableStateOf(false) }
-    var customSleepMinutes by remember { mutableIntStateOf(20) }
-
-    val similarMenu = LocalSimilarSongsMenuActions.current
-    val neteaseEntityActions = LocalNeteaseEntityMenuActions.current
-
     TuneBottomSheet(
         title = {
             Column {
@@ -113,14 +106,181 @@ internal fun PlayerMoreActionsBottomSheet(
         },
         onDismiss = onDismiss,
     ) {
-        Column(
+        PlayerMoreActionsPanelContent(
+            item = item,
+            contextTrack = contextTrack,
+            lyrics = lyrics,
+            playbackSpeed = playbackSpeed,
+            abLoopState = abLoopState,
+            sleepTimerState = sleepTimerState,
+            moodRadioEligibleTrackIds = moodRadioEligibleTrackIds,
+            onSpeedSelected = onSpeedSelected,
+            onSetAbLoopPointA = onSetAbLoopPointA,
+            onSetAbLoopPointB = onSetAbLoopPointB,
+            onFineTuneAbLoop = onFineTuneAbLoop,
+            onClearAbLoop = onClearAbLoop,
+            onSleepTimerMinutes = onSleepTimerMinutes,
+            onSleepTimerAfterTrack = onSleepTimerAfterTrack,
+            onCancelSleepTimer = onCancelSleepTimer,
+            onExportLrc = onExportLrc,
+            onStartMoodRadio = onStartMoodRadio,
+            onTrackGoToAlbum = onTrackGoToAlbum,
+            onTrackGoToArtist = onTrackGoToArtist,
+            onTrackContextBottomSheet = onTrackContextBottomSheet,
+            onCloseFullscreenThen = onCloseFullscreenThen,
+            onDismiss = onDismiss,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerMoreActionsAugmentPanel(
+    item: PlaybackItem,
+    contextTrack: LibraryTrack?,
+    lyrics: String?,
+    playbackSpeed: Float,
+    abLoopState: AbLoopState,
+    sleepTimerState: SleepTimerState,
+    moodRadioEligibleTrackIds: Set<String>,
+    onSpeedSelected: (Float) -> Unit,
+    onSetAbLoopPointA: () -> Unit,
+    onSetAbLoopPointB: () -> Unit,
+    onFineTuneAbLoop: (isPointA: Boolean, deltaMs: Long) -> Unit = { _, _ -> },
+    onClearAbLoop: () -> Unit,
+    onSleepTimerMinutes: (Int) -> Unit,
+    onSleepTimerAfterTrack: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onExportLrc: (title: String, artist: String, rawLyrics: String?, offsetMs: Long) -> Unit,
+    onStartMoodRadio: (String) -> Unit,
+    onTrackGoToAlbum: (String) -> Unit,
+    onTrackGoToArtist: (String) -> Unit,
+    onTrackContextBottomSheet: (TrackContextBottomSheetRequest) -> Unit,
+    onCloseFullscreenThen: ((() -> Unit) -> Unit),
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTuneColors.current
+    val shape = RoundedCornerShape(28.dp)
+    val dismissLabel = stringResource(R.string.bottom_sheet_dismiss)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.glassOpaque, shape)
+            .border(0.75.dp, colors.borderGlass, shape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textMain,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.artist.isNotBlank()) {
+                    Text(
+                        text = item.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            TuneGlassIconButton(
+                hazeState = null,
+                symbol = MaterialSymbols.Close,
+                label = dismissLabel,
+                onClick = onDismiss,
+            )
+        }
+        HorizontalDivider(
+            color = colors.borderGlass,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        PlayerMoreActionsPanelContent(
+            item = item,
+            contextTrack = contextTrack,
+            lyrics = lyrics,
+            playbackSpeed = playbackSpeed,
+            abLoopState = abLoopState,
+            sleepTimerState = sleepTimerState,
+            moodRadioEligibleTrackIds = moodRadioEligibleTrackIds,
+            onSpeedSelected = onSpeedSelected,
+            onSetAbLoopPointA = onSetAbLoopPointA,
+            onSetAbLoopPointB = onSetAbLoopPointB,
+            onFineTuneAbLoop = onFineTuneAbLoop,
+            onClearAbLoop = onClearAbLoop,
+            onSleepTimerMinutes = onSleepTimerMinutes,
+            onSleepTimerAfterTrack = onSleepTimerAfterTrack,
+            onCancelSleepTimer = onCancelSleepTimer,
+            onExportLrc = onExportLrc,
+            onStartMoodRadio = onStartMoodRadio,
+            onTrackGoToAlbum = onTrackGoToAlbum,
+            onTrackGoToArtist = onTrackGoToArtist,
+            onTrackContextBottomSheet = onTrackContextBottomSheet,
+            onCloseFullscreenThen = onCloseFullscreenThen,
+            onDismiss = onDismiss,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 18.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlayerMoreActionsPanelContent(
+    item: PlaybackItem,
+    contextTrack: LibraryTrack?,
+    lyrics: String?,
+    playbackSpeed: Float,
+    abLoopState: AbLoopState,
+    sleepTimerState: SleepTimerState,
+    moodRadioEligibleTrackIds: Set<String>,
+    onSpeedSelected: (Float) -> Unit,
+    onSetAbLoopPointA: () -> Unit,
+    onSetAbLoopPointB: () -> Unit,
+    onFineTuneAbLoop: (isPointA: Boolean, deltaMs: Long) -> Unit = { _, _ -> },
+    onClearAbLoop: () -> Unit,
+    onSleepTimerMinutes: (Int) -> Unit,
+    onSleepTimerAfterTrack: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onExportLrc: (title: String, artist: String, rawLyrics: String?, offsetMs: Long) -> Unit,
+    onStartMoodRadio: (String) -> Unit,
+    onTrackGoToAlbum: (String) -> Unit,
+    onTrackGoToArtist: (String) -> Unit,
+    onTrackContextBottomSheet: (TrackContextBottomSheetRequest) -> Unit,
+    onCloseFullscreenThen: ((() -> Unit) -> Unit),
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTuneColors.current
+    val context = LocalContext.current
+    val offsets by LyricOffsetStore.offsets.collectAsStateWithLifecycle()
+    val currentOffsetMs = offsets[item.trackId] ?: 0L
+    var showCustomSleep by remember { mutableStateOf(false) }
+    var customSleepMinutes by remember { mutableIntStateOf(20) }
+
+    val similarMenu = LocalSimilarSongsMenuActions.current
+    val neteaseEntityActions = LocalNeteaseEntityMenuActions.current
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
             // 1. 睡眠定时关闭
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp),
@@ -137,7 +297,9 @@ internal fun PlayerMoreActionsBottomSheet(
                     active = sleepTimerState.isActive,
                 )
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ToolChip(
@@ -221,7 +383,9 @@ internal fun PlayerMoreActionsBottomSheet(
                     active = kotlin.math.abs(playbackSpeed - 1f) >= 0.01f,
                 )
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ToolChip(
@@ -263,7 +427,10 @@ internal fun PlayerMoreActionsBottomSheet(
                     status = abStatus,
                     active = abForThisTrack && abLoopState.isActive,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
                     ToolChip(
                         label = stringResource(R.string.player_ab_set_a),
                         selected = abForThisTrack && abLoopState.pointA != null,
@@ -326,7 +493,9 @@ internal fun PlayerMoreActionsBottomSheet(
                     active = currentOffsetMs != 0L,
                 )
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ToolChip("-0.5s", selected = false) {
@@ -519,7 +688,6 @@ internal fun PlayerMoreActionsBottomSheet(
             // 外层已经是 verticalScroll，这里不能再套一层滚动容器。
             ContextActionMenu(entries, scrollable = false)
         }
-    }
 }
 
 @Composable

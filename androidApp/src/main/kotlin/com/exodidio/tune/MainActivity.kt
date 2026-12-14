@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
             com.exodidio.tune.sync.RemoteMusicLibrary.initialize(applicationContext)
             com.exodidio.tune.sync.RemoteMusicLibrary.syncWithRetry(applicationContext)
         }
-        systemMusicVolumeState = currentSystemMusicVolume()
+        systemMusicVolumeState = currentSystemMusicVolume(this)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NotificationPermissionRequest)
         }
@@ -460,7 +460,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit) {
                 val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
                     override fun onChange(selfChange: Boolean) {
-                        systemMusicVolumeState = currentSystemMusicVolume()
+                        systemMusicVolumeState = currentSystemMusicVolume(this@MainActivity)
                     }
                 }
                 contentResolver.registerContentObserver(
@@ -883,8 +883,8 @@ class MainActivity : ComponentActivity() {
                 onStartMoodRadio = playbackController::startMoodRadio,
                 moodRadioActive = moodRadioActive,
                 onSystemVolumeChange = { volume ->
-                    setSystemMusicVolume(volume.coerceIn(0f, 1f))
-                    systemMusicVolumeState = currentSystemMusicVolume()
+                    setSystemMusicVolume(this@MainActivity, volume.coerceIn(0f, 1f))
+                    systemMusicVolumeState = currentSystemMusicVolume(this@MainActivity)
                 },
                 onMiniPlayerDismiss = playbackController::clearQueue,
                 onOpenMediaOutputSwitcher = ::openMediaOutputSwitcher,
@@ -938,20 +938,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val NotificationPermissionRequest = 51
-    }
-
-    private fun currentSystemMusicVolume(): Float {
-        val manager = getSystemService(AudioManager::class.java)
-        return normalizeSystemMusicVolume(
-            current = manager.getStreamVolume(AudioManager.STREAM_MUSIC),
-            maximum = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-        )
-    }
-
-    private fun setSystemMusicVolume(volume: Float) {
-        val manager = getSystemService(AudioManager::class.java)
-        val maximum = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        manager.setStreamVolume(AudioManager.STREAM_MUSIC, (maximum * volume).roundToInt(), 0)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -1149,15 +1135,6 @@ class MainActivity : ComponentActivity() {
 
 internal fun canShowSystemMediaOutputSwitcher(sdkInt: Int): Boolean =
     sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-
-internal fun normalizeSystemMusicVolume(current: Int, maximum: Int): Float =
-    current.coerceIn(0, maximum.coerceAtLeast(1)).toFloat() / maximum.coerceAtLeast(1)
-
-internal fun adjustSystemMusicVolume(current: Float, maximum: Int, direction: Int): Float =
-    normalizeSystemMusicVolume(
-        current = (current.coerceIn(0f, 1f) * maximum.coerceAtLeast(1)).roundToInt() + direction,
-        maximum = maximum,
-    )
 
 /**
  * Android 16 QPR 1 added the session-bound overload. Reflection keeps the app
